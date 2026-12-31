@@ -57,13 +57,14 @@ test "dash costs cooldown, grants a burst and a brief invulnerability" {
 test "a bolt kills a shade and builds score and combo" {
     let s = new_state(0)
     let _ = step(mut s, K_CONFIRM)
-    // Put one shade right above the player, then run the simulation.
+    // Put one shade right above the player, aim at it and hold fire.
     let idx = spawn_enemy(mut s, E_SHADE, 192.0, 86.0)
     assert idx < MAX_ENEMIES
     assert active_enemy_count(s) == 1
+    set_aim(mut s, 192.0, 86.0, 1)
     let i =  0u64
     while i < 160 {
-        step(mut s, 0)
+        step(mut s, K_FIRE)
         if s.kills > 0 { break }
         i += 1
     }
@@ -71,6 +72,92 @@ test "a bolt kills a shade and builds score and combo" {
     assert s.score >= SHADE_SCORE
     assert s.combo >= 1
     assert s.max_combo >= 1
+}
+
+test "bolts wait for fire input and fly toward the aim point" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    let _ = spawn_enemy(mut s, E_SHADE, 120.0, 80.0)
+    let i: u64 = 0
+    while i < 90 {
+        let _ = step(mut s, 0)
+        i += 1
+    }
+    // No fire input: no bolts at all, even with an enemy on screen.
+    let count = 0u32
+    let j = 0u64
+    while j < MAX_BULLETS {
+        if s.bullets[j].active { count += 1 }
+        j += 1
+    }
+    assert count == 0
+    // Aim at the shade's first position (up and to the left) and hold fire.
+    set_aim(mut s, 120.0, 80.0, 1)
+    let ev = step(mut s, K_FIRE)
+    assert (ev & EV_SHOOT) != 0
+    let mut_bx: f32 = 0.0
+    let mut_by: f32 = 0.0
+    let mut_found = false
+    let k = 0u64
+    while k < MAX_BULLETS {
+        if s.bullets[k].active {
+            mut_bx = s.bullets[k].vx
+            mut_by = s.bullets[k].vy
+            mut_found = true
+        }
+        k += 1
+    }
+    assert mut_found
+    assert mut_bx < 0.0
+    assert mut_by < 0.0
+}
+
+test "arrow keys aim and fire while held" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    let _ = spawn_enemy(mut s, E_SHADE, 192.0, 62.0)
+    let ev = step(mut s, K_AIM_UP)
+    assert (ev & EV_SHOOT) != 0
+    assert s.face_y < -0.9
+    assert s.aim_mode == 0
+    let i: u64 = 0
+    while i < 160 {
+        step(mut s, K_AIM_UP)
+        if s.kills > 0 { break }
+        i += 1
+    }
+    assert s.kills == 1
+}
+
+test "set_seed changes the random stream" {
+    let a = new_state(0)
+    set_seed(mut a, 12345)
+    let x = rand_u32(mut a)
+    let b = new_state(0)
+    set_seed(mut b, 12345)
+    let y = rand_u32(mut b)
+    assert x == y
+    let c = new_state(0)
+    set_seed(mut c, 54321)
+    let z = rand_u32(mut c)
+    assert z != x
+}
+
+test "arrow keys choose and Enter claims a boon" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    s.tide = 2
+    s.tide_t = 0.001
+    let _ = step(mut s, 0)
+    assert s.mode == MODE_BOON
+    let _ = step(mut s, K_AIM_RIGHT)
+    assert s.boon_sel == 1
+    let target = s.boon_choices[1]
+    let before = boon_level(s, target)
+    let ev = step(mut s, K_CONFIRM)
+    assert (ev & EV_BOON_PICK) != 0
+    assert s.mode == MODE_PLAY
+    assert boon_level(s, target) == before + 1
 }
 
 test "taking a hit removes one heart and starts invulnerability" {

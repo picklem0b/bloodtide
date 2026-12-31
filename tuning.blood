@@ -29,6 +29,12 @@ pub const K_PAUSE: u32 = 64
 pub const K_ONE: u32 = 128
 pub const K_TWO: u32 = 256
 pub const K_THREE: u32 = 512
+// Keyboard aiming and firing. Pointer aim uses set_aim() instead.
+pub const K_AIM_UP: u32 = 1024
+pub const K_AIM_DOWN: u32 = 2048
+pub const K_AIM_LEFT: u32 = 4096
+pub const K_AIM_RIGHT: u32 = 8192
+pub const K_FIRE: u32 = 16384
 
 // ---------------------------------------------------------------- modes
 pub const MODE_TITLE: u32 = 0

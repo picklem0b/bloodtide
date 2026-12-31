@@ -915,9 +915,9 @@ fn draw_title(mut fb: [u8], s: State) {
 
     // Blinking call to action.
     let pc = mix_color(C_ROSE, C_GOLD_HI, pulse)
-    let prompt = "PRESS ENTER OR TAP TO HUNT"
+    let prompt = "PRESS ENTER OR CLICK TO HUNT"
     let pw = text_w(prompt, 1)
-    draw_text_center_shadow(mut fb, prompt, 192, 94, 1, pc, C_VOID)
+    draw_text_center_shadow(mut fb, prompt, 192, 92, 1, pc, C_VOID)
     let ar_x = 192 - pw / 2 - 12
     let ar_y = 96 + (pulse * 2.0).round().to_i32()
     rect(mut fb, ar_x, ar_y, 3, 3, C_GOLD)
@@ -927,35 +927,30 @@ fn draw_title(mut fb: [u8], s: State) {
     px(mut fb, 192 + pw / 2 + 10, ar_y - 1, C_GOLD_HI)
     px(mut fb, 192 + pw / 2 + 10, ar_y + 3, C_GOLD_HI)
 
-    // Controls panel.
-    rect_a(mut fb, 38, 114, 308, 64, C_VOID, 155)
-    rect_a(mut fb, 38, 114, 308, 1, C_CRIMSON, 150)
-    rect_a(mut fb, 38, 177, 308, 1, C_CRIMSON, 150)
-    rect_a(mut fb, 38, 117, 308, 1, C_DEEP, 120)
-    rect_a(mut fb, 38, 174, 308, 1, C_DEEP, 120)
-    rect(mut fb, 38, 114, 4, 1, C_GOLD)
-    rect(mut fb, 342, 114, 4, 1, C_GOLD)
-    rect(mut fb, 38, 177, 4, 1, C_GOLD)
-    rect(mut fb, 342, 177, 4, 1, C_GOLD)
-    draw_text_center_shadow(mut fb, "MOVE  WASD / ARROWS     DASH  SPACE", 192, 122, 1, C_IVORY, C_VOID)
-    draw_text_center_shadow(mut fb, "BOLTS SEEK THE NEAREST FOE. DASH TO REAP.", 192, 135, 1, C_ROSE, C_VOID)
-    draw_text_center_shadow(mut fb, "SURVIVE 8 TIDES. SLAY THE HOLLOW KING.", 192, 148, 1, C_BONE, C_VOID)
-    draw_text_center_shadow(mut fb, "P / ESC  PAUSE     M  MUTE     F  FULLSCREEN", 192, 161, 1, 0xA98FAF, C_VOID)
+    // Controls: a soft dark fade keeps the text readable without a heavy box.
+    ellipse_a(mut fb, 192, 141, 186, 38, C_VOID, 118)
+    rect_a(mut fb, 80, 112, 68, 1, C_DARKRED, 170)
+    rect_a(mut fb, 236, 112, 68, 1, C_DARKRED, 170)
+    rect(mut fb, 190, 110, 4, 3, C_CRIMSON)
+    draw_text_center_shadow(mut fb, "WASD MOVE   MOUSE AIM   CLICK FIRE   SPACE DASH", 192, 122, 1, C_IVORY, C_VOID)
+    draw_text_center_shadow(mut fb, "ARROWS ALSO AIM + FIRE   DASH REAPS FOES", 192, 136, 1, C_ROSE, C_VOID)
+    draw_text_center_shadow(mut fb, "SURVIVE 8 TIDES. SLAY THE HOLLOW KING.", 192, 150, 1, C_BONE, C_VOID)
+    draw_text_center_shadow(mut fb, "P PAUSE   M MUTE   F FULLSCREEN", 192, 164, 1, 0xA98FAF, C_VOID)
 
     // Best score.
     let bx = 192 - 32
-    draw_text_shadow(mut fb, "BEST", bx, 184, 1, C_GOLD, C_VOID)
-    draw_num_left(mut fb, s.best_score, bx + 30, 184, 1, C_IVORY, 6)
+    draw_text_shadow(mut fb, "BEST", bx, 179, 1, C_GOLD, C_VOID)
+    draw_num_left(mut fb, s.best_score, bx + 30, 179, 1, C_IVORY, 6)
     if s.best_score == 0 {
-        draw_text_center_shadow(mut fb, "NO SOULS CLAIMED YET", 192, 194, 1, 0x9B7FA4, C_VOID)
+        draw_text_center_shadow(mut fb, "NO SOULS CLAIMED YET", 192, 190, 1, 0x9B7FA4, C_VOID)
     }
 
     // Footer.
-    draw_text_center_shadow(mut fb, "A GAME WRITTEN IN BLOOD", 192, 203, 1, 0x9B7FA4, C_VOID)
-    rect(mut fb, 62, 206, 14, 1, C_DARKRED)
-    rect(mut fb, 308, 206, 14, 1, C_DARKRED)
-    px(mut fb, 60, 206, C_CRIMSON)
-    px(mut fb, 324, 206, C_CRIMSON)
+    draw_text_center_shadow(mut fb, "A GAME WRITTEN IN BLOOD", 192, 202, 1, 0x9B7FA4, C_VOID)
+    rect(mut fb, 62, 205, 14, 1, C_DARKRED)
+    rect(mut fb, 308, 205, 14, 1, C_DARKRED)
+    px(mut fb, 60, 205, C_CRIMSON)
+    px(mut fb, 324, 205, C_CRIMSON)
 }
 
 // ---------------------------------------------------------------- world objects
@@ -1179,6 +1174,30 @@ fn draw_world(mut fb: [u8], s: State, ox: i32, oy: i32) {
         if s.floaters[i].active { draw_floater(mut fb, s.floaters[i], ox, oy) }
         i += 1
     }
+    // Aim reticle for mouse and touch pointers.
+    draw_reticle(mut fb, s, ox, oy)
+}
+
+fn draw_reticle(mut fb: [u8], s: State, ox: i32, oy: i32) {
+    if s.aim_mode != 1 || s.mode != MODE_PLAY { return }
+    let cx = s.aim_px.round().to_i32() + ox
+    let cy = s.aim_py.round().to_i32() + oy
+    let rx = if cx < 16 { 16 } else if cx > 368 { 368 } else { cx }
+    let ry = if cy < 37 { 37 } else if cy > 203 { 203 } else { cy }
+    let p = 0.5 + 0.5 * std.f32.sin(s.time * 6.5)
+    let col = mix_color(C_IVORY, C_GOLD_HI, p)
+    let gap: i32 = 4 + (p * 2.0).round().to_i32()
+    // Dark offset underlay keeps the reticle readable over bright shots.
+    rect_a(mut fb, rx - gap - 4 + 1, ry + 1, 4, 1, C_VOID, 170)
+    rect_a(mut fb, rx + gap + 1, ry + 1, 4, 1, C_VOID, 170)
+    rect_a(mut fb, rx + 1, ry - gap - 4 + 1, 1, 4, C_VOID, 170)
+    rect_a(mut fb, rx + 1, ry + gap + 1, 1, 4, C_VOID, 170)
+    rect(mut fb, rx - gap - 4, ry, 4, 1, col)
+    rect(mut fb, rx + gap, ry, 4, 1, col)
+    rect(mut fb, rx, ry - gap - 4, 1, 4, col)
+    rect(mut fb, rx, ry + gap, 1, 4, col)
+    circle_a(mut fb, rx, ry, 2, C_CRIMSON, 90)
+    px(mut fb, rx, ry, C_ROSE)
 }
 
 // ---------------------------------------------------------------- HUD
@@ -1257,12 +1276,6 @@ fn draw_hud(mut fb: [u8], s: State) {
         if bw > 0 {
             rect(mut fb, 156, 13, bw, 4, C_CRIMSON)
             rect(mut fb, 156, 13, bw, 1, C_ROSE)
-        }
-        let pk = 0u32
-        while pk < 8 {
-            let pc: u32 = if pk + 1 < s.tide { C_ROSE } else if pk + 1 == s.tide { C_GOLD } else { 0x3A2342 }
-            rect(mut fb, 162 + pk.to_i32() * 8, 20, 5, 2, pc)
-            pk += 1
         }
     }
 
@@ -1573,7 +1586,7 @@ fn draw_boon_overlay(mut fb: [u8], s: State) {
     tri_up(mut fb, sel_x, 46 - (p2 * 2.0).round().to_i32(), 4, ac)
     tri_down(mut fb, sel_x, 162 + (p2 * 2.0).round().to_i32(), 4, ac)
 
-    draw_text_center_shadow(mut fb, "ARROWS  CHOOSE    1 2 3  OR  ENTER  CLAIM", 192, 178, 1, C_IVORY, C_VOID)
+    draw_text_center_shadow(mut fb, "ARROWS OR MOUSE CHOOSE    1 2 3 OR ENTER CLAIM", 192, 178, 1, C_IVORY, C_VOID)
     draw_text_center_shadow(mut fb, "EVERY BOON SHAPES THE HUNT", 192, 196, 1, 0x9B7FA4, C_VOID)
 }
 
@@ -1596,16 +1609,17 @@ fn draw_pause_overlay(mut fb: [u8], s: State) {
     let px0 = 192 - text_w("PAUSED", 3) / 2
     draw_text_gradient(mut fb, "PAUSED", px0 + 2, 56, 3, C_VOID, C_VOID, 0, 0)
     draw_text_gradient(mut fb, "PAUSED", px0, 54, 3, C_GOLD_HI, C_RED, 0, 0)
-    draw_text_center_shadow(mut fb, "PRESS P OR ESC TO RESUME", 192, 84, 1, C_IVORY, C_VOID)
+    draw_text_center_shadow(mut fb, "PRESS P / ESC OR CLICK TO RESUME", 192, 84, 1, C_IVORY, C_VOID)
 
     rect(mut fb, 104, 97, 58, 1, C_DARKRED)
     rect(mut fb, 222, 97, 58, 1, C_DARKRED)
     rect(mut fb, 190, 96, 4, 3, C_CRIMSON)
 
-    draw_text_center_shadow(mut fb, "MOVE  WASD / ARROWS     DASH  SPACE", 192, 108, 1, C_BONE, C_VOID)
-    draw_text_center_shadow(mut fb, "BOLTS SEEK THE NEAREST FOE", 192, 121, 1, C_BONE, C_VOID)
-    draw_text_center_shadow(mut fb, "DASH THROUGH FOES TO REAP THEM", 192, 134, 1, C_ROSE, C_VOID)
-    draw_text_center_shadow(mut fb, "M  MUTE     F  FULLSCREEN", 192, 153, 1, 0xA98FAF, C_VOID)
+    draw_text_center_shadow(mut fb, "WASD MOVE   MOUSE AIM", 192, 106, 1, C_BONE, C_VOID)
+    draw_text_center_shadow(mut fb, "CLICK / ARROWS FIRE   SPACE DASH", 192, 119, 1, C_BONE, C_VOID)
+    draw_text_center_shadow(mut fb, "DASH THROUGH FOES TO REAP THEM", 192, 133, 1, C_ROSE, C_VOID)
+    draw_text_center_shadow(mut fb, "P / ESC  RESUME", 192, 149, 1, 0xA98FAF, C_VOID)
+    draw_text_center_shadow(mut fb, "M MUTE   F FULLSCREEN", 192, 161, 1, 0xA98FAF, C_VOID)
 }
 
 fn count_digits(value: u32, min_digits: u64) -> u64 {

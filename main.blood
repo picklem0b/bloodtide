@@ -50,3 +50,13 @@ pub fn host_get_mode(s: State) -> u32 {
 pub fn host_get_tide(s: State) -> u32 {
     get_tide(s)
 }
+
+@export("set_aim")
+pub fn host_set_aim(mut s: State, x: f32, y: f32, active: u32) {
+    set_aim(mut s, x, y, active)
+}
+
+@export("set_seed")
+pub fn host_set_seed(mut s: State, seed: u32) {
+    set_seed(mut s, seed)
+}

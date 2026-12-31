@@ -9,3 +9,7 @@ Thumbs.db
 
 # test screenshots and scratch files
 /screenshots/
+
+# python cache
+__pycache__/
+*.pyc

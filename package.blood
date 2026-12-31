@@ -6,5 +6,5 @@ Package {
     entry: "bloodtide.main"
     caps: []
     test_caps: []
-    ffi: Ffi { symbols: ["init", "state_size", "step", "draw", "set_best", "get_score", "get_best", "get_mode", "get_tide"] }
+    ffi: Ffi { symbols: ["init", "state_size", "step", "draw", "set_best", "get_score", "get_best", "get_mode", "get_tide", "set_aim", "set_seed"] }
 }

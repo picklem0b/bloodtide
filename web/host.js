@@ -1,6 +1,6 @@
 // BLOODTIDE browser host.
 // The Blood module owns every rule, pixel and timer tick. This file only:
-//   * feeds input bits into step()
+//   * feeds input bits and pointer aim into step() and set_aim()
 //   * copies the RGBA framebuffer to the canvas
 //   * turns event bits into sound (audio.js)
 //   * handles best-score storage and page controls
@@ -25,6 +25,11 @@ const K_PAUSE = 64;
 const K_ONE = 128;
 const K_TWO = 256;
 const K_THREE = 512;
+const K_AIM_UP = 1024;
+const K_AIM_DOWN = 2048;
+const K_AIM_LEFT = 4096;
+const K_AIM_RIGHT = 8192;
+const K_FIRE = 16384;
 
 // Modes (must match tuning.blood).
 const MODE_TITLE = 0;
@@ -35,11 +40,11 @@ const MODE_WIN = 4;
 const MODE_PAUSE = 5;
 const SCENE_BY_MODE = ['title', 'play', 'boon', 'over', 'win', 'pause'];
 
+// WASD moves. Arrow keys aim and fire while held. The mouse aims, and holding
+// the left button fires. Space or Shift dashes.
 const KEYMAP = {
-  ArrowUp: K_UP, KeyW: K_UP,
-  ArrowDown: K_DOWN, KeyS: K_DOWN,
-  ArrowLeft: K_LEFT, KeyA: K_LEFT,
-  ArrowRight: K_RIGHT, KeyD: K_RIGHT,
+  KeyW: K_UP, KeyS: K_DOWN, KeyA: K_LEFT, KeyD: K_RIGHT,
+  ArrowUp: K_AIM_UP, ArrowDown: K_AIM_DOWN, ArrowLeft: K_AIM_LEFT, ArrowRight: K_AIM_RIGHT,
   Space: K_DASH, ShiftLeft: K_DASH, ShiftRight: K_DASH,
   Enter: K_CONFIRM, NumpadEnter: K_CONFIRM,
   KeyP: K_PAUSE, Escape: K_PAUSE,
@@ -78,6 +83,12 @@ let muted = false;
 let running = false;
 let started = false;
 
+// Pointer state. Mouse aims at its last position over the canvas and fires while
+// the left button is held. Touch devices aim by holding a finger on the arena.
+const mouse = { has: false, x: W / 2, y: H / 2, down: false };
+const touchAims = new Map();
+let latchedAim = null;
+
 try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { /* storage blocked */ }
 audio.setMuted(muted);
 applyMuteUi();
@@ -115,17 +126,34 @@ function draw() {
 
 function updateAria(mode, tide) {
   let label = 'BLOODTIDE game screen.';
-  if (mode === MODE_TITLE) label += ' Title screen. Press Enter or tap to start.';
-  else if (mode === MODE_PLAY) label += ` Playing tide ${tide} of 8.`;
-  else if (mode === MODE_BOON) label += ' Choose a boon with 1, 2, 3, or tap a card.';
-  else if (mode === MODE_PAUSE) label += ' Paused. Press P to resume.';
-  else if (mode === MODE_OVER || mode === MODE_WIN) label += ' Run finished. Press Enter or tap to play again.';
+  if (mode === MODE_TITLE) label += ' Title screen. Press Enter, click, or tap to start.';
+  else if (mode === MODE_PLAY) label += ` Playing tide ${tide} of 8. WASD moves, the mouse aims, click fires, Space dashes.`;
+  else if (mode === MODE_BOON) label += ' Choose a boon with 1, 2, 3, Enter, or click a card.';
+  else if (mode === MODE_PAUSE) label += ' Paused. Press P, Escape, or click to resume.';
+  else if (mode === MODE_OVER || mode === MODE_WIN) label += ' Run finished. Press Enter, Space, or click to play again.';
   canvas.setAttribute('aria-label', label);
 }
 
 function tick() {
   if (!engine) return;
-  const inputs = (held | tapBits) >>> 0;
+
+  // Pointer aim: an active touch on the arena wins, then the mouse position.
+  const touchAim = touchAims.size > 0 ? touchAims.values().next().value : latchedAim;
+  latchedAim = null;
+  let aimX = mouse.x;
+  let aimY = mouse.y;
+  let aimActive = 0;
+  if (touchAim) {
+    aimX = touchAim.x;
+    aimY = touchAim.y;
+    aimActive = 1;
+  } else if (mouse.has) {
+    aimActive = 1;
+  }
+  engine.set_aim(statePtr, aimX, aimY, aimActive);
+
+  let inputs = (held | tapBits) >>> 0;
+  if (touchAim || mouse.down) inputs = (inputs | K_FIRE) >>> 0;
   tapBits = 0;
   const ev = engine.step(statePtr, inputs) >>> 0;
 
@@ -182,6 +210,9 @@ function frame(now) {
 
 function clearHeld() {
   held = 0;
+  mouse.down = false;
+  touchAims.clear();
+  latchedAim = null;
   if (touchControls) {
     touchControls.querySelectorAll('.tbtn.active').forEach((b) => b.classList.remove('active'));
   }
@@ -231,10 +262,32 @@ document.addEventListener('visibilitychange', () => {
 
 function canvasPoint(clientX, clientY) {
   const r = canvas.getBoundingClientRect();
+  const x = ((clientX - r.left) / r.width) * W;
+  const y = ((clientY - r.top) / r.height) * H;
   return {
-    x: ((clientX - r.left) / r.width) * W,
-    y: ((clientY - r.top) / r.height) * H,
+    x: Math.min(W, Math.max(0, x)),
+    y: Math.min(H, Math.max(0, y)),
   };
+}
+
+function updatePointerPoint(ev) {
+  const p = canvasPoint(ev.clientX, ev.clientY);
+  if (ev.pointerType === 'touch') {
+    if (touchAims.has(ev.pointerId)) touchAims.set(ev.pointerId, p);
+  } else {
+    mouse.x = p.x;
+    mouse.y = p.y;
+    mouse.has = true;
+  }
+  return p;
+}
+
+function releasePointer(ev) {
+  if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
+    touchAims.delete(ev.pointerId);
+  } else {
+    mouse.down = false;
+  }
 }
 
 canvas.addEventListener('pointerdown', (ev) => {
@@ -242,23 +295,52 @@ canvas.addEventListener('pointerdown', (ev) => {
   ev.preventDefault();
   audio.unlock();
   const mode = lastMode;
+  const p = updatePointerPoint(ev);
+
   if (mode === MODE_TITLE || mode === MODE_OVER || mode === MODE_WIN) {
     tapBits |= K_CONFIRM;
   } else if (mode === MODE_BOON) {
-    const p = canvasPoint(ev.clientX, ev.clientY);
     if (p.y >= 40 && p.y <= 174) {
       let idx = Math.floor((p.x - 12) / 124);
       if (idx < 0) idx = 0;
       if (idx > 2) idx = 2;
       tapBits |= K_ONE << idx;
     }
+  } else if (mode === MODE_PAUSE) {
+    tapBits |= K_PAUSE;
   } else if (mode === MODE_PLAY) {
-    // Small quality-of-life: a second finger tap on the arena also dashes on touch devices.
-    if (ev.pointerType === 'touch') tapBits |= K_DASH;
+    try { canvas.setPointerCapture(ev.pointerId); } catch { /* not supported */ }
+    if (ev.pointerType === 'mouse') {
+      mouse.down = true;
+    } else {
+      // Touch or pen: hold on the arena to aim and fire at that point.
+      touchAims.set(ev.pointerId, p);
+      latchedAim = p;
+    }
+    // Latch one shot so a very fast click still fires.
+    tapBits |= K_FIRE;
   }
   canvas.focus({ preventScroll: true });
 });
 
+canvas.addEventListener('pointermove', (ev) => {
+  if (ev.pointerType === 'mouse' || ev.pointerType === 'pen') {
+    updatePointerPoint(ev);
+  } else if (touchAims.has(ev.pointerId)) {
+    const p = canvasPoint(ev.clientX, ev.clientY);
+    touchAims.set(ev.pointerId, p);
+  }
+});
+
+canvas.addEventListener('pointerup', releasePointer);
+canvas.addEventListener('pointercancel', releasePointer);
+canvas.addEventListener('lostpointercapture', releasePointer);
+window.addEventListener('pointerup', (ev) => {
+  if (ev.target !== canvas) releasePointer(ev);
+});
+window.addEventListener('pointercancel', (ev) => {
+  if (ev.target !== canvas) releasePointer(ev);
+});
 canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
 if (touchControls) {
@@ -323,6 +405,15 @@ document.addEventListener('fullscreenchange', applyFullUi);
 
 // ------------------------------------------------------------ boot
 
+function freshSeed() {
+  try {
+    const a = new Uint32Array(1);
+    crypto.getRandomValues(a);
+    if (a[0] !== 0) return a[0] >>> 0;
+  } catch { /* fall through */ }
+  return (((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1) >>> 0;
+}
+
 async function boot() {
   if (location.protocol === 'file:') {
     throw new Error('This page must be opened through a local web server (or the desktop launcher) so the browser can load game.wasm. See README.md.');
@@ -344,6 +435,8 @@ async function boot() {
   fbPtr = fp;
   savedBest = readBest();
   e.init(statePtr, savedBest >>> 0);
+  // A fresh seed each page load. Replays in the same session keep advancing the stream.
+  e.set_seed(statePtr, freshSeed());
   syncViews();
 
   window.__bloodtide = {
@@ -351,6 +444,7 @@ async function boot() {
     statePtr,
     press(bit) { tapBits |= bit >>> 0; },
     hold(bit, down) { if (down) held |= bit >>> 0; else held &= ~(bit >>> 0); },
+    setAim(x, y, active = 1) { e.set_aim(statePtr, x, y, active ? 1 : 0); },
     mode() { return e.get_mode(statePtr) >>> 0; },
     tide() { return e.get_tide(statePtr) >>> 0; },
     score() { return e.get_score(statePtr) >>> 0; },

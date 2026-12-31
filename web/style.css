@@ -11,7 +11,8 @@
   --gold-hi: #ffe49a;
   --muted: #a98fae;
   --line: #3a1529;
-  --frame-w: min(1180px, calc(100vw - 28px), calc((100vh - 196px) * 16 / 9));
+  /* Fit the whole game to the desktop window: no scroll, no wasted margin. */
+  --frame-w: min(1500px, calc(100vw - 48px), calc((100vh - 164px) * 16 / 9));
   --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", "Segoe UI Mono", Menlo, Consolas, monospace;
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
 }
@@ -19,6 +20,10 @@
 * { box-sizing: border-box; }
 
 html { min-height: 100%; background: var(--ink); }
+
+@supports (height: 100dvh) {
+  :root { --frame-w: min(1500px, calc(100vw - 48px), calc((100dvh - 164px) * 16 / 9)); }
+}
 
 body {
   margin: 0;
@@ -68,7 +73,7 @@ body::after {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 18px 0 12px;
+  padding: 12px 0 9px;
 }
 
 .brand {
@@ -110,7 +115,7 @@ body::after {
   color: var(--muted);
   opacity: 0.75;
   white-space: nowrap;
-  padding-left: 4px;
+  padding-left: 2px;
 }
 
 .actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
@@ -159,7 +164,7 @@ body::after {
   align-items: center;
   justify-content: center;
   width: 100%;
-  padding: 0 0 10px;
+  padding: 0 0 4px;
 }
 
 .game-shell {
@@ -207,7 +212,14 @@ canvas#game {
   touch-action: none;
   cursor: pointer;
   outline: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
+
+/* Crosshair while playing; menus stay clickable. */
+#gameShell[data-mode="1"] canvas#game { cursor: crosshair; }
+#gameShell[data-mode="1"] canvas#game:fullscreen { cursor: crosshair; }
+#gameShell[data-mode="5"] canvas#game { cursor: pointer; }
 
 .stage-wrap:fullscreen {
   display: flex;
@@ -276,8 +288,8 @@ canvas#game {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 4px 14px 16px;
+  gap: 6px;
+  padding: 2px 14px 12px;
 }
 
 .chips {
@@ -285,12 +297,12 @@ canvas#game {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px 14px;
+  gap: 6px 16px;
   margin: 0;
   padding: 0;
   list-style: none;
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   letter-spacing: 0.06em;
 }
 
@@ -315,8 +327,8 @@ kbd {
 }
 
 .credit {
-  margin: 2px 0 0;
-  font-size: 0.64rem;
+  margin: 0;
+  font-size: 0.62rem;
   letter-spacing: 0.08em;
   color: #806a8c;
   text-align: center;
