@@ -9,9 +9,9 @@ jobs:
   test-and-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -29,7 +29,7 @@ jobs:
           mkdir -p "$HOME/.blood/toolchains/v${BLOOD_VERSION}" "$HOME/.blood/bin"
           tar -xzf /tmp/blood.tar.gz -C "$HOME/.blood/toolchains/v${BLOOD_VERSION}"
           chmod +x "$HOME/.blood/toolchains/v${BLOOD_VERSION}/blood" "$HOME/.blood/toolchains/v${BLOOD_VERSION}/blood-dev"
-          ln -sfn "v${BLOOD_VERSION}" "$HOME/.blood/default"
+          ln -sfn "toolchains/v${BLOOD_VERSION}" "$HOME/.blood/default"
           ln -sfn "../default/blood" "$HOME/.blood/bin/blood"
           ln -sfn "../default/blood-dev" "$HOME/.blood/bin/blood-dev"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
