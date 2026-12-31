@@ -1,0 +1,52 @@
+// BLOODTIDE host boundary.
+// These functions are the only entry points the browser or desktop host calls.
+
+namespace bloodtide
+
+// The native binary entry point. The browser build uses the exports below.
+pub fn main() {}
+
+@export("init")
+pub fn host_init(mut s: State, best: u32) {
+    init(mut s, best)
+}
+
+@export("state_size")
+pub fn host_state_size() -> u32 {
+    state_size()
+}
+
+@export("step")
+pub fn host_step(mut s: State, keys: u32) -> u32 {
+    step(mut s, keys)
+}
+
+@export("draw")
+pub fn host_draw(s: State, mut fb: [u8]) {
+    draw_game(s, mut fb)
+}
+
+@export("set_best")
+pub fn host_set_best(mut s: State, best: u32) {
+    set_best(mut s, best)
+}
+
+@export("get_score")
+pub fn host_get_score(s: State) -> u32 {
+    get_score(s)
+}
+
+@export("get_best")
+pub fn host_get_best(s: State) -> u32 {
+    get_best(s)
+}
+
+@export("get_mode")
+pub fn host_get_mode(s: State) -> u32 {
+    get_mode(s)
+}
+
+@export("get_tide")
+pub fn host_get_tide(s: State) -> u32 {
+    get_tide(s)
+}

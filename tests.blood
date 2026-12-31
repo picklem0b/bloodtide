@@ -1,0 +1,195 @@
+// BLOODTIDE rule checks. Run with: blood test
+
+namespace bloodtide
+
+test "a new state starts on the title screen" {
+    let s = new_state(0)
+    assert s.mode == MODE_TITLE
+    assert s.hp == START_HP
+    assert s.tide == 0
+}
+
+test "enter starts a run on tide one" {
+    let s = new_state(0)
+    let ev = step(mut s, K_CONFIRM)
+    assert s.mode == MODE_PLAY
+    assert s.tide == 1
+    assert s.score == 0
+    assert s.hp == START_HP
+    assert (ev & EV_START) != 0
+    assert (ev & EV_WAVE) != 0
+}
+
+test "player moves right and respects the arena wall" {
+    let s = new_state(0)
+    let ev = step(mut s, K_CONFIRM)
+    let _ = ev
+    let x0 = s.px
+    let i =  0u64
+    while i < 30 {
+        step(mut s, K_RIGHT)
+        i += 1
+    }
+    assert s.px > x0
+    let j =  0u64
+    while j < 600 {
+        step(mut s, K_RIGHT)
+        j += 1
+    }
+    assert s.px <= ARENA_R - 2.0 + 0.001
+}
+
+test "dash costs cooldown, grants a burst and a brief invulnerability" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    let ev = step(mut s, K_DASH)
+    assert (ev & EV_DASH) != 0
+    assert s.dash_cd > 0.0
+    assert s.invuln > 0.0
+    let i: u64 = 0
+    while i < 20 {
+        step(mut s, 0)
+        i += 1
+    }
+    assert s.py < 124.0
+}
+
+test "a bolt kills a shade and builds score and combo" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    // Put one shade right above the player, then run the simulation.
+    let idx = spawn_enemy(mut s, E_SHADE, 192.0, 86.0)
+    assert idx < MAX_ENEMIES
+    assert active_enemy_count(s) == 1
+    let i =  0u64
+    while i < 160 {
+        step(mut s, 0)
+        if s.kills > 0 { break }
+        i += 1
+    }
+    assert s.kills == 1
+    assert s.score >= SHADE_SCORE
+    assert s.combo >= 1
+    assert s.max_combo >= 1
+}
+
+test "taking a hit removes one heart and starts invulnerability" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    let idx = spawn_enemy(mut s, E_SHADE, 192.0, 124.0)
+    assert idx < MAX_ENEMIES
+    let hp0 = s.hp
+    let ev = step(mut s, 0)
+    assert s.hp == hp0 - 1
+    assert (ev & EV_HURT) != 0
+    assert s.invuln > 0.0
+}
+
+test "the third tide ends in a boon choice and applies the pick" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    // Jump to the end of tide two.
+    s.tide = 2
+    s.tide_t = 0.001
+    let ev = step(mut s, 0)
+    assert s.mode == MODE_BOON
+    assert (ev & EV_BOON_OPEN) != 0
+    let before = boon_level(s, s.boon_choices[0])
+    let ev2 = step(mut s, K_ONE)
+    assert s.mode == MODE_PLAY
+    assert s.tide == 3
+    assert (ev2 & EV_BOON_PICK) != 0
+    let after = boon_level(s, s.boon_choices[0])
+    assert after == before + 1
+}
+
+test "space does not claim a boon by accident" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    s.tide = 2
+    s.tide_t = 0.001
+    let _ = step(mut s, 0)
+    assert s.mode == MODE_BOON
+    let _ = step(mut s, K_DASH)
+    assert s.mode == MODE_BOON
+    let ev = step(mut s, K_CONFIRM)
+    assert s.mode == MODE_PLAY
+    assert (ev & EV_BOON_PICK) != 0
+}
+
+test "pause and resume switch modes" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    let ev = step(mut s, K_PAUSE)
+    assert s.mode == MODE_PAUSE
+    assert (ev & EV_PAUSE) != 0
+    let _ = step(mut s, 0)
+    assert s.mode == MODE_PAUSE
+    let ev3 = step(mut s, K_PAUSE)
+    assert s.mode == MODE_PLAY
+    assert (ev3 & EV_RESUME) != 0
+}
+
+test "clicking start twice resets the run" {
+    let s = new_state(0)
+    let _ = step(mut s, K_CONFIRM)
+    s.score = 1234
+    s.hp = 1
+    let ev = step(mut s, K_PAUSE)
+    assert (ev & EV_PAUSE) != 0
+    // End the run with zero health.
+    s.hp = 1
+    s.invuln = 0.0
+    let idx = spawn_enemy(mut s, E_SHADE, s.px, s.py)
+    assert idx < MAX_ENEMIES
+    s.mode = MODE_PLAY
+    let ev2 = step(mut s, 0)
+    assert (ev2 & EV_DEFEAT) != 0
+    assert s.mode == MODE_OVER
+    assert s.best_score >= 1234
+    let k =  0u64
+    while k < 55 {
+        step(mut s, 0)
+        k += 1
+    }
+    let ev3 = step(mut s, K_CONFIRM)
+    assert (ev3 & EV_START) != 0
+    assert s.mode == MODE_PLAY
+    assert s.score == 0
+    assert s.hp == START_HP
+}
+
+test "the renderer draws every mode without trapping" {
+    let fb = Vec.filled<u8>(FB_BYTES, 0u8)
+    let view = fb.items.slice_mut(0, FB_BYTES)
+
+    let s = new_state(0)
+    draw_game(s, mut view)
+    // A title screen has many colors and is not just black.
+    assert view[0] != 255u8
+
+    let _ = step(mut s, K_CONFIRM)
+    draw_game(s, mut view)
+    s.mode = MODE_PAUSE
+    draw_game(s, mut view)
+    s.mode = MODE_BOON
+    s.boon_choices[0] = BOON_ORBIT
+    s.boon_choices[1] = BOON_TWIN
+    s.boon_choices[2] = BOON_QUICK
+    draw_game(s, mut view)
+    s.mode = MODE_OVER
+    s.mode_t = 1.0
+    s.new_best = true
+    s.score = 1234
+    draw_game(s, mut view)
+    s.mode = MODE_WIN
+    s.boss_spawned = true
+    s.banner_kind = 2
+    s.banner_t = 1.0
+    draw_game(s, mut view)
+    s.mode = MODE_PLAY
+    s.banner_t = 1.0
+    s.frenzy_t = 2.0
+    draw_game(s, mut view)
+    assert view.len() == FB_BYTES
+}

@@ -1,0 +1,10 @@
+/// BLOODTIDE — a browser and native arena survival game written in Blood.
+/// The host (web/host.js) only passes keys in, copies pixels out, and plays sounds.
+Package {
+    name: "bloodtide"
+    version: "1.0.0"
+    entry: "bloodtide.main"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["init", "state_size", "step", "draw", "set_best", "get_score", "get_best", "get_mode", "get_tide"] }
+}

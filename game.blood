@@ -1,0 +1,1686 @@
+// BLOODTIDE game rules, state and simulation.
+// All gameplay lives in Blood. The browser host only sends keys and copies pixels.
+
+namespace bloodtide
+
+// ---------------------------------------------------------------- data types
+
+@repr(C)
+@derive(Copy)
+pub struct Enemy {
+    pub active: bool = false
+    pub kind: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub hp: i32 = 1
+    pub r: f32 = 5.0
+    pub speed: f32 = 20.0
+    pub ai_t: f32 = 0.0
+    pub timer: f32 = 0.0
+    pub state: u8 = 0
+    pub ai_sub: u8 = 0
+    pub phase: u8 = 0
+    pub flash: f32 = 0.0
+    pub anim: f32 = 0.0
+    pub last_dash: u32 = 0
+    pub last_bid: u32 = 0
+    pub orbit_cd: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Bullet {
+    pub active: bool = false
+    pub kind: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub life: f32 = 0.0
+    pub damage: i32 = 1
+    pub pierce: u32 = 0
+    pub bid: u32 = 0
+    pub r: f32 = 3.0
+    pub tint: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Particle {
+    pub active: bool = false
+    pub kind: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub life: f32 = 0.0
+    pub max_life: f32 = 1.0
+    pub size: f32 = 1.0
+    pub size2: f32 = 1.0
+    pub color: u32 = 0xFFFFFF
+    pub drag: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Pickup {
+    pub active: bool = false
+    pub kind: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub life: f32 = 9.0
+    pub anim: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Floater {
+    pub active: bool = false
+    pub kind: u8 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub life: f32 = 0.0
+    pub max_life: f32 = 1.0
+    pub value: u32 = 0
+}
+
+@repr(C)
+pub struct State {
+    pub mode: u32 = 0
+    pub prev_keys: u32 = 0
+    pub rng: u64 = 0
+    pub frame: u32 = 0
+    pub time: f32 = 0.0
+    pub run_time: f32 = 0.0
+    pub mode_t: f32 = 0.0
+    pub hitstop: f32 = 0.0
+    pub shake: f32 = 0.0
+    pub flash: f32 = 0.0
+    pub hurt_flash: f32 = 0.0
+
+    pub px: f32 = 0.0
+    pub py: f32 = 0.0
+    pub pvx: f32 = 0.0
+    pub pvy: f32 = 0.0
+    pub face_x: f32 = 0.0
+    pub face_y: f32 = -1.0
+    pub hp: i32 = 0
+    pub max_hp: i32 = 0
+    pub invuln: f32 = 0.0
+    pub dash_t: f32 = 0.0
+    pub dash_cd: f32 = 0.0
+    pub dash_dx: f32 = 0.0
+    pub dash_dy: f32 = -1.0
+    pub dash_id: u32 = 0
+    pub shoot_cd: f32 = 0.0
+    pub rage: f32 = 0.0
+    pub frenzy_t: f32 = 0.0
+    pub orbit_angle: f32 = 0.0
+
+    pub boon_twin: u8 = 0
+    pub boon_quick: u8 = 0
+    pub boon_orbit: u8 = 0
+    pub boon_heart: u8 = 0
+    pub boon_shadow: u8 = 0
+    pub boon_pact: u8 = 0
+    pub boon_choices: [u8; 3]
+    pub boon_sel: u32 = 0
+
+    pub tide: u32 = 0
+    pub tide_t: f32 = 0.0
+    pub tide_len: f32 = 0.0
+    pub spawn_t: f32 = 0.0
+    pub boss_spawned: bool = false
+
+    pub kills: u32 = 0
+    pub kills_since_heart: u32 = 0
+    pub score: u32 = 0
+    pub best_score: u32 = 0
+    pub new_best: bool = false
+    pub combo: u32 = 0
+    pub combo_t: f32 = 0.0
+    pub max_combo: u32 = 0
+
+    pub banner_kind: u8 = 0
+    pub banner_t: f32 = 0.0
+    pub next_bid: u32 = 1
+
+    pub enemies: [Enemy; 48]
+    pub bullets: [Bullet; 160]
+    pub particles: [Particle; 192]
+    pub pickups: [Pickup; 40]
+    pub floaters: [Floater; 24]
+}
+
+pub fn new_state(best: u32) -> State {
+    State {
+        rng: 0x9E3779B97F4A7C15,
+        px: 192.0,
+        py: 124.0,
+        hp: START_HP,
+        max_hp: START_HP,
+        best_score: best,
+        boon_choices: [0u8; 3],
+        enemies: [Enemy {}; 48],
+        bullets: [Bullet {}; 160],
+        particles: [Particle {}; 192],
+        pickups: [Pickup {}; 40],
+        floaters: [Floater {}; 24],
+    }
+}
+
+// ---------------------------------------------------------------- random
+
+fn rand_u32(mut s: State) -> u32 {
+    s.rng = s.rng.wrapping_add(0x9E3779B97F4A7C15)
+    let z0 = s.rng
+    let z1 = (z0 ^ (z0 >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+    let z2 = (z1 ^ (z1 >> 27)).wrapping_mul(0x94D049BB133111EB)
+    let z3 = z2 ^ (z2 >> 31)
+    (z3 >> 32).to_u32()
+}
+
+fn rand_f(mut s: State) -> f32 {
+    (rand_u32(mut s) >> 8).to_f32() / 16777216.0
+}
+
+fn rand_range(mut s: State, lo: f32, hi: f32) -> f32 {
+    lo + rand_f(mut s) * (hi - lo)
+}
+
+// ---------------------------------------------------------------- small helpers
+
+pub fn enemy_score(kind: u8) -> u32 {
+    match kind {
+        E_SHADE => SHADE_SCORE
+        E_BAT => BAT_SCORE
+        E_BRUTE => BRUTE_SCORE
+        E_WRAITH => WRAITH_SCORE
+        E_SPITTER => SPITTER_SCORE
+        E_BOSS => BOSS_SCORE
+        _ => 0
+    }
+}
+
+pub fn enemy_base_rage(kind: u8) -> f32 {
+    match kind {
+        E_SHADE => SHADE_RAGE
+        E_BAT => BAT_RAGE
+        E_BRUTE => BRUTE_RAGE
+        E_WRAITH => WRAITH_RAGE
+        E_SPITTER => SPITTER_RAGE
+        _ => 0.0
+    }
+}
+
+pub fn enemy_color(kind: u8) -> u32 {
+    match kind {
+        E_SHADE => C_LILAC
+        E_BAT => C_ROSE
+        E_BRUTE => C_AMBER
+        E_WRAITH => C_CYAN
+        E_SPITTER => C_MAGENTA
+        E_BOSS => C_CRIMSON
+        _ => C_IVORY
+    }
+}
+
+pub fn combo_mult(s: State) -> u32 {
+    let m = 1 + s.combo / COMBO_STEP
+    if m > COMBO_MAX_MULT { COMBO_MAX_MULT } else { m }
+}
+
+fn add_rage(mut s: State, amount: f32) -> bool {
+    if s.frenzy_t > 0.0 { return false }
+    let gain = amount * (1.0 + 0.25 * s.boon_pact.to_f32())
+    s.rage += gain
+    if s.rage >= RAGE_MAX {
+        s.rage = 0.0
+        s.frenzy_t = FRENZY_TIME
+        s.banner_kind = 3
+        s.banner_t = FRENZY_BANNER_TIME
+        spawn_ring(mut s, s.px, s.py, 6.0, 46.0, C_GOLD, 0.45)
+        spawn_burst(mut s, s.px, s.py, 20, 125.0, C_GOLD_HI, 2.0, 0.6)
+        return true
+    }
+    false
+}
+
+// ---------------------------------------------------------------- effects
+
+fn add_particle(mut s: State, kind: u8, x: f32, y: f32, vx: f32, vy: f32, life: f32, size: f32, size2: f32, color: u32, drag: f32) {
+    let i = 0u64
+    while i < MAX_PARTICLES {
+        if !s.particles[i].active {
+            s.particles[i] = Particle { active: true, kind: kind, x: x, y: y, vx: vx, vy: vy, life: life, max_life: life, size: size, size2: size2, color: color, drag: drag }
+            return
+        }
+        i += 1
+    }
+}
+
+fn spawn_ring(mut s: State, x: f32, y: f32, r0: f32, r1: f32, color: u32, life: f32) {
+    add_particle(mut s, 1, x, y, 0.0, 0.0, life, r0, r1, color, 0.0)
+}
+
+fn spawn_burst(mut s: State, x: f32, y: f32, count: u32, speed: f32, color: u32, size: f32, life: f32) {
+    let k = 0u32
+    while k < count {
+        let a = rand_range(mut s, 0.0, TAU)
+        let sp = speed * rand_range(mut s, 0.25, 1.0)
+        add_particle(mut s, 0, x, y, std.f32.cos(a) * sp, std.f32.sin(a) * sp, life * rand_range(mut s, 0.65, 1.1), size, size, color, 3.6)
+        k += 1
+    }
+}
+
+fn add_floater(mut s: State, x: f32, y: f32, value: u32, kind: u8) {
+    let i = 0u64
+    while i < MAX_FLOATERS {
+        if !s.floaters[i].active {
+            let life: f32 = if kind == 3 { 1.2 } else if kind == 1 { 0.9 } else { 0.75 }
+            s.floaters[i] = Floater { active: true, kind: kind, x: x, y: y, vy: -15.0, life: life, max_life: life, value: value }
+            return
+        }
+        i += 1
+    }
+}
+
+fn update_fx(mut s: State, dt: f32) {
+    let i = 0u64
+    while i < MAX_PARTICLES {
+        if s.particles[i].active {
+            s.particles[i].life -= dt
+            if s.particles[i].life <= 0.0 {
+                s.particles[i].active = false
+            } else if s.particles[i].kind != 1 {
+                let px0 = s.particles[i].x + s.particles[i].vx * dt
+                let py0 = s.particles[i].y + s.particles[i].vy * dt
+                s.particles[i].x = px0
+                s.particles[i].y = py0
+                let k = 1.0 - std.f32.min(1.0, dt * s.particles[i].drag)
+                s.particles[i].vx *= k
+                s.particles[i].vy *= k
+            }
+        }
+        i += 1
+    }
+    let j = 0u64
+    while j < MAX_FLOATERS {
+        if s.floaters[j].active {
+            s.floaters[j].y += s.floaters[j].vy * dt
+            s.floaters[j].vy *= 1.0 - std.f32.min(1.0, dt * 2.2)
+            s.floaters[j].life -= dt
+            if s.floaters[j].life <= 0.0 {
+                s.floaters[j].active = false
+            }
+        }
+        j += 1
+    }
+}
+
+// ---------------------------------------------------------------- pickups
+
+fn drop_pickup(mut s: State, x: f32, y: f32, kind: u8) {
+    let i = 0u64
+    while i < MAX_PICKUPS {
+        if !s.pickups[i].active {
+            if kind == 1 {
+                s.pickups[i] = Pickup { active: true, kind: 1, x: std.f32.clamp(x, 14.0, 370.0), y: std.f32.clamp(y, 34.0, 202.0), vx: 0.0, vy: 0.0, life: 14.0, anim: rand_range(mut s, 0.0, TAU) }
+            } else {
+                s.pickups[i] = Pickup { active: true, kind: 0, x: x, y: y, vx: rand_range(mut s, -24.0, 24.0), vy: rand_range(mut s, -28.0, -4.0), life: 9.0, anim: rand_range(mut s, 0.0, TAU) }
+            }
+            return
+        }
+        i += 1
+    }
+}
+
+fn update_pickups(mut s: State, dt: f32) -> u32 {
+    let ev = 0u32
+    let magnet = 52.0 + 12.0 * s.boon_pact.to_f32()
+    let i = 0u64
+    while i < MAX_PICKUPS {
+        if s.pickups[i].active {
+            let p = s.pickups[i]
+            let dx = s.px - p.x
+            let dy = s.py - p.y
+            let d = std.f32.sqrt(dx * dx + dy * dy)
+            let mut_vx = p.vx
+            let mut_vy = p.vy
+            if p.kind == 0 && d < magnet && d > 0.01 {
+                let pull = (1.0 - d / magnet) * 620.0 + 90.0
+                mut_vx += dx / d * pull * dt
+                mut_vy += dy / d * pull * dt
+            } else if p.kind == 1 && d < 24.0 && d > 0.01 {
+                mut_vx += dx / d * 220.0 * dt
+                mut_vy += dy / d * 220.0 * dt
+            }
+            let drag = 1.0 - std.f32.min(1.0, dt * 2.4)
+            mut_vx *= drag
+            mut_vy *= drag
+            let nx = std.f32.clamp(p.x + mut_vx * dt, 6.0, 378.0)
+            let ny = std.f32.clamp(p.y + mut_vy * dt, 24.0, 212.0)
+            s.pickups[i].x = nx
+            s.pickups[i].y = ny
+            s.pickups[i].vx = mut_vx
+            s.pickups[i].vy = mut_vy
+            s.pickups[i].life = p.life - dt
+            s.pickups[i].anim = p.anim + dt
+            if p.life - dt <= 0.0 {
+                s.pickups[i].active = false
+            } else {
+                let ndx = s.px - nx
+                let ndy = s.py - ny
+                let nd = std.f32.sqrt(ndx * ndx + ndy * ndy)
+                let reach: f32 = if p.kind == 1 { 9.5 } else { 7.0 }
+                if nd < reach {
+                    s.pickups[i].active = false
+                    if p.kind == 1 {
+                        if s.hp < s.max_hp {
+                            s.hp += 1
+                            add_floater(mut s, nx, ny - 8.0, 0, 1)
+                        } else {
+                            s.score += HEART_FULL_SCORE
+                            add_floater(mut s, nx, ny - 8.0, HEART_FULL_SCORE, 0)
+                        }
+                        spawn_burst(mut s, nx, ny, 12, 95.0, C_ROSE, 2.0, 0.5)
+                        spawn_ring(mut s, nx, ny, 3.0, 20.0, C_ROSE, 0.35)
+                        ev |= EV_HEART
+                    } else {
+                        s.score += ORB_SCORE
+                        spawn_burst(mut s, nx, ny, 3, 45.0, C_CRIMSON, 1.0, 0.28)
+                        if add_rage(mut s, ORB_RAGE) {
+                            ev |= EV_FRENZY
+                        }
+                        ev |= EV_ORB
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    ev
+}
+
+// ---------------------------------------------------------------- spawning
+
+fn active_enemy_count(s: State) -> u64 {
+    let n = 0u64
+    for i in 0..MAX_ENEMIES {
+        if s.enemies[i].active { n += 1 }
+    }
+    n
+}
+
+fn spawn_enemy(mut s: State, kind: u8, x: f32, y: f32) -> u64 {
+    let slot = MAX_ENEMIES
+    let i = 0u64
+    while i < MAX_ENEMIES {
+        if !s.enemies[i].active {
+            slot = i
+            break
+        }
+        i += 1
+    }
+    if slot == MAX_ENEMIES { return slot }
+    let e = Enemy { active: true, kind: kind, x: x, y: y, anim: rand_range(mut s, 0.0, TAU), ai_t: 0.0, state: 0, ai_sub: 0, phase: 0 }
+    if kind == E_SHADE {
+        e.hp = SHADE_HP
+        e.r = SHADE_RADIUS
+        e.speed = SHADE_SPEED
+    } else if kind == E_BAT {
+        e.hp = BAT_HP
+        e.r = BAT_RADIUS
+        e.speed = BAT_SPEED
+    } else if kind == E_BRUTE {
+        e.hp = BRUTE_HP
+        e.r = BRUTE_RADIUS
+        e.speed = BRUTE_SPEED
+    } else if kind == E_WRAITH {
+        e.hp = WRAITH_HP
+        e.r = WRAITH_RADIUS
+        e.speed = WRAITH_SPEED
+        e.ai_t = rand_range(mut s, 0.1, 0.5)
+    } else if kind == E_SPITTER {
+        e.hp = SPITTER_HP
+        e.r = SPITTER_RADIUS
+        e.speed = SPITTER_SPEED
+        e.ai_t = rand_range(mut s, 0.7, 1.5)
+        e.ai_sub = (rand_u32(mut s) % 2).to_u8()
+    } else if kind == E_BOSS {
+        e.hp = BOSS_HP
+        e.r = BOSS_RADIUS
+        e.speed = BOSS_SPEED
+        e.ai_t = 1.35
+        e.anim = 0.0
+    }
+    s.enemies[slot] = e
+    slot
+}
+
+fn spawn_at_edge(mut s: State, kind: u8) {
+    let side = rand_u32(mut s) % 4
+    let x = 0.0
+    let y = 0.0
+    if side == 0 {
+        x = rand_range(mut s, ARENA_L + 10.0, ARENA_R - 10.0)
+        y = ARENA_T - 12.0
+    } else if side == 1 {
+        x = ARENA_R + 11.0
+        y = rand_range(mut s, ARENA_T + 6.0, ARENA_B - 8.0)
+    } else if side == 2 {
+        x = rand_range(mut s, ARENA_L + 10.0, ARENA_R - 10.0)
+        y = ARENA_B + 10.0
+    } else {
+        x = ARENA_L - 11.0
+        y = rand_range(mut s, ARENA_T + 6.0, ARENA_B - 8.0)
+    }
+    let idx = spawn_enemy(mut s, kind, x, y)
+    if idx < MAX_ENEMIES {
+        if kind == E_SHADE || kind == E_BAT || kind == E_WRAITH || kind == E_SPITTER {
+            add_particle(mut s, 0, x, y, 0.0, 0.0, 0.25, 5.0, 5.0, enemy_color(kind), 0.0)
+        }
+    }
+}
+
+fn pick_kind(tide: u32, roll: u32) -> u8 {
+    if tide <= 1 { return E_SHADE }
+    if tide == 2 {
+        if roll < 70 { return E_SHADE } else { return E_BAT }
+    }
+    if tide == 3 {
+        if roll < 46 { return E_SHADE }
+        if roll < 82 { return E_BAT }
+        if roll < 93 { return E_BRUTE }
+        return E_WRAITH
+    }
+    if tide == 4 {
+        if roll < 36 { return E_SHADE }
+        if roll < 68 { return E_BAT }
+        if roll < 80 { return E_BRUTE }
+        if roll < 91 { return E_WRAITH }
+        return E_SPITTER
+    }
+    if tide == 5 {
+        if roll < 30 { return E_SHADE }
+        if roll < 58 { return E_BAT }
+        if roll < 70 { return E_BRUTE }
+        if roll < 84 { return E_WRAITH }
+        return E_SPITTER
+    }
+    if tide == 6 {
+        if roll < 26 { return E_SHADE }
+        if roll < 52 { return E_BAT }
+        if roll < 64 { return E_BRUTE }
+        if roll < 82 { return E_WRAITH }
+        return E_SPITTER
+    }
+    if roll < 22 { return E_SHADE }
+    if roll < 46 { return E_BAT }
+    if roll < 60 { return E_BRUTE }
+    if roll < 80 { return E_WRAITH }
+    E_SPITTER
+}
+
+fn tide_duration(t: u32) -> f32 {
+    match t {
+        1 => 16.0
+        2 => 18.0
+        3 => 19.0
+        4 => 20.0
+        5 => 20.0
+        6 => 22.0
+        7 => 22.0
+        _ => 0.0
+    }
+}
+
+fn spawn_interval(t: u32) -> f32 {
+    match t {
+        1 => 1.25
+        2 => 0.95
+        3 => 0.84
+        4 => 0.78
+        5 => 0.68
+        6 => 0.62
+        7 => 0.55
+        _ => 1.0
+    }
+}
+
+fn tide_cap(t: u32) -> u64 {
+    match t {
+        1 => 22
+        2 => 27
+        3 => 31
+        _ => ENEMY_CAP
+    }
+}
+
+// ---------------------------------------------------------------- flow
+
+fn clear_bullets(mut s: State) {
+    let i = 0u64
+    while i < MAX_BULLETS {
+        s.bullets[i].active = false
+        i += 1
+    }
+}
+
+fn banish_all(mut s: State) {
+    for i in 0..MAX_ENEMIES {
+        if s.enemies[i].active {
+            let e = s.enemies[i]
+            spawn_burst(mut s, e.x, e.y, 10, 85.0, enemy_color(e.kind), 2.0, 0.5)
+            spawn_burst(mut s, e.x, e.y, 5, 55.0, C_IVORY, 1.0, 0.4)
+            s.enemies[i].active = false
+        }
+    }
+}
+
+fn start_tide(mut s: State, t: u32) -> u32 {
+    s.tide = t
+    s.tide_len = tide_duration(t)
+    s.tide_t = s.tide_len
+    s.spawn_t = 0.35
+    s.boss_spawned = false
+    s.banner_kind = 1
+    s.banner_t = 1.9
+    let ev = EV_WAVE
+    if t == NUM_TIDES {
+        let idx = spawn_enemy(mut s, E_BOSS, 192.0, 62.0)
+        if idx < MAX_ENEMIES {
+            s.enemies[idx].ai_t = 1.8
+        }
+        s.boss_spawned = true
+        s.banner_kind = 2
+        s.banner_t = 2.5
+        spawn_ring(mut s, 192.0, 62.0, 8.0, 70.0, C_CRIMSON, 0.7)
+        spawn_burst(mut s, 192.0, 56.0, 26, 110.0, C_ROSE, 2.0, 0.8)
+        ev |= EV_BOSS
+    }
+    ev
+}
+
+fn boon_level(s: State, id: u8) -> u8 {
+    match id {
+        BOON_TWIN => s.boon_twin
+        BOON_QUICK => s.boon_quick
+        BOON_ORBIT => s.boon_orbit
+        BOON_HEART => s.boon_heart
+        BOON_SHADOW => s.boon_shadow
+        BOON_PACT => s.boon_pact
+        _ => 0
+    }
+}
+
+pub fn boon_max(id: u8) -> u8 {
+    match id {
+        BOON_TWIN => 2
+        BOON_QUICK => 3
+        BOON_ORBIT => 2
+        BOON_HEART => 2
+        BOON_SHADOW => 2
+        BOON_PACT => 2
+        _ => 0
+    }
+}
+
+pub fn boon_title(id: u8) -> str {
+    match id {
+        BOON_TWIN => "TWIN FANGS"
+        BOON_QUICK => "QUICKBLOOD"
+        BOON_ORBIT => "CRIMSON ORBIT"
+        BOON_HEART => "IRON HEART"
+        BOON_SHADOW => "SHADOW STEP"
+        BOON_PACT => "BLOOD PACT"
+        _ => "UNKNOWN"
+    }
+}
+
+fn roll_boons(mut s: State) {
+    let avail = [0u8; 6]
+    let count = 0u64
+    let id = 0u64
+    while id < BOON_COUNT {
+        if boon_level(s, id.to_u8()) < boon_max(id.to_u8()) {
+            avail[count] = id.to_u8()
+            count += 1
+        }
+        id += 1
+    }
+    // Partial Fisher-Yates shuffle: take three distinct cards.
+    let k = 0u64
+    while k < 3 && k < count {
+        let j = k + (rand_u32(mut s).to_u64() % (count - k))
+        let tmp = avail[k]
+        avail[k] = avail[j]
+        avail[j] = tmp
+        s.boon_choices[k] = avail[k]
+        k += 1
+    }
+    while k < 3 {
+        s.boon_choices[k] = k.to_u8() % 6
+        k += 1
+    }
+    s.boon_sel = 0
+}
+
+fn apply_boon(mut s: State, id: u8) {
+    if id == BOON_TWIN { s.boon_twin += 1 }
+    else if id == BOON_QUICK { s.boon_quick += 1 }
+    else if id == BOON_ORBIT { s.boon_orbit += 1 }
+    else if id == BOON_HEART {
+        s.boon_heart += 1
+        s.max_hp += 1
+        if s.hp < s.max_hp { s.hp += 1 }
+    } else if id == BOON_SHADOW { s.boon_shadow += 1 }
+    else if id == BOON_PACT { s.boon_pact += 1 }
+    spawn_burst(mut s, s.px, s.py, 18, 95.0, C_GOLD_HI, 2.0, 0.6)
+    spawn_ring(mut s, s.px, s.py, 5.0, 34.0, C_GOLD, 0.45)
+}
+
+fn begin_run(mut s: State) -> u32 {
+    let best = s.best_score
+    let vis_time = s.time
+    let seed = s.rng
+    s = new_state(best)
+    s.time = vis_time
+    s.rng = seed
+    s.mode = MODE_PLAY
+    s.mode_t = 0.0
+    s.px = 192.0
+    s.py = 124.0
+    s.hp = START_HP
+    s.max_hp = START_HP
+    s.dash_cd = 0.0
+    let ev = start_tide(mut s, 1)
+    ev
+}
+
+fn end_run(mut s: State, victory: bool) {
+    s.new_best = s.score > s.best_score
+    if s.new_best { s.best_score = s.score }
+    s.mode = if victory { MODE_WIN } else { MODE_OVER }
+    s.mode_t = 0.0
+    s.banner_t = 0.0
+    s.banner_kind = 0
+    s.dash_t = 0.0
+    s.hitstop = 0.0
+    s.invuln = 0.0
+}
+
+// ---------------------------------------------------------------- bullets
+
+fn add_bullet(mut s: State, kind: u8, x: f32, y: f32, vx: f32, vy: f32, life: f32, damage: i32, r: f32, pierce: u32, tint: u8) {
+    let i = 0u64
+    while i < MAX_BULLETS {
+        if !s.bullets[i].active {
+            let bid = s.next_bid
+            s.next_bid += 1
+            if s.next_bid == 0 { s.next_bid = 1 }
+            s.bullets[i] = Bullet { active: true, kind: kind, x: x, y: y, vx: vx, vy: vy, life: life, damage: damage, pierce: pierce, bid: bid, r: r, tint: tint }
+            return
+        }
+        i += 1
+    }
+}
+
+fn damage_enemy(mut s: State, idx: u64, dmg: i32, hit_x: f32, hit_y: f32) -> u32 {
+    if !s.enemies[idx].active { return 0 }
+    s.enemies[idx].hp -= dmg
+    s.enemies[idx].flash = 0.11
+    let kind = s.enemies[idx].kind
+    let ev = EV_HIT
+    let col = enemy_color(kind)
+    spawn_burst(mut s, hit_x, hit_y, 2, 55.0, col, 1.0, 0.22)
+    if s.enemies[idx].hp <= 0 {
+        return ev | kill_enemy(mut s, idx)
+    }
+    if kind == E_BOSS {
+        return ev | EV_BOSS_HURT
+    }
+    ev
+}
+
+fn kill_enemy(mut s: State, idx: u64) -> u32 {
+    let e = s.enemies[idx]
+    if !e.active { return 0 }
+    s.enemies[idx].active = false
+    let ev = EV_KILL
+    s.kills += 1
+    s.kills_since_heart += 1
+    s.combo += 1
+    s.combo_t = COMBO_WINDOW
+    if s.combo > s.max_combo { s.max_combo = s.combo }
+    let mult = combo_mult(s)
+    let base = enemy_score(e.kind)
+    let gained = base * mult
+    s.score += gained
+    add_floater(mut s, e.x, e.y - e.r - 3.0, gained, 0)
+
+    let col = enemy_color(e.kind)
+    spawn_burst(mut s, e.x, e.y, 9, 95.0, col, 2.0, 0.45)
+    spawn_burst(mut s, e.x, e.y, 4, 55.0, C_IVORY, 1.0, 0.3)
+
+    // Boss: final explosion, clear the field, win the run.
+    if e.kind == E_BOSS {
+        s.shake = 11.0
+        s.flash = 0.85
+        s.hitstop = 0.12
+        spawn_ring(mut s, e.x, e.y, 8.0, 110.0, C_CRIMSON, 0.8)
+        spawn_ring(mut s, e.x, e.y, 4.0, 70.0, C_GOLD_HI, 0.55)
+        spawn_burst(mut s, e.x, e.y, 40, 170.0, C_CRIMSON, 3.0, 1.0)
+        spawn_burst(mut s, e.x, e.y, 24, 130.0, C_GOLD_HI, 2.0, 0.9)
+        spawn_burst(mut s, e.x, e.y, 16, 90.0, C_IVORY, 2.0, 0.8)
+        for j in 0..MAX_ENEMIES {
+            if s.enemies[j].active {
+                let o = s.enemies[j]
+                spawn_burst(mut s, o.x, o.y, 8, 80.0, enemy_color(o.kind), 2.0, 0.5)
+                s.enemies[j].active = false
+            }
+        }
+        clear_bullets(mut s)
+        end_run(mut s, true)
+        return ev | EV_BOSS_DIE | EV_VICTORY
+    }
+
+    // Brutes split into two small shades.
+    if e.kind == E_BRUTE {
+        s.shake = std.f32.max(s.shake, 3.5)
+        spawn_ring(mut s, e.x, e.y, 6.0, 28.0, C_AMBER, 0.35)
+        let c = 0u32
+        while c < BRUTE_CHILDREN {
+            let ci = spawn_enemy(mut s, E_SHADE, e.x + rand_range(mut s, -9.0, 9.0), e.y + rand_range(mut s, -9.0, 9.0))
+            if ci < MAX_ENEMIES {
+                s.enemies[ci].hp = 1
+                s.enemies[ci].r = 4.0
+                s.enemies[ci].speed = SHADE_SPEED * 1.3
+            }
+            c += 1
+        }
+    }
+
+    // Drops: hearts only when hurt, with a pity timer; blood orbs build rage.
+    let heart_chance: u32 = if e.kind == E_BRUTE { DROP_HEART_BRUTE } else if e.kind == E_SPITTER { DROP_HEART_SPITTER } else { DROP_HEART_CHANCE }
+    let roll = rand_u32(mut s) % 100
+    if s.hp < s.max_hp && (roll < heart_chance || s.kills_since_heart >= HEART_PITY_KILLS) {
+        drop_pickup(mut s, e.x, e.y, 1)
+        s.kills_since_heart = 0
+    } else if (rand_u32(mut s) % 100) < DROP_ORB_CHANCE {
+        drop_pickup(mut s, e.x, e.y, 0)
+        if e.kind == E_BRUTE {
+            drop_pickup(mut s, e.x + 5.0, e.y + 2.0, 0)
+            drop_pickup(mut s, e.x - 5.0, e.y - 2.0, 0)
+        }
+    }
+
+    // Rage and frenzy.
+    if add_rage(mut s, enemy_base_rage(e.kind)) {
+        ev |= EV_FRENZY
+        add_floater(mut s, s.px, s.py - 18.0, 0, 2)
+    }
+    ev
+}
+
+fn update_bullets(mut s: State, dt: f32) -> u32 {
+    let ev = 0u32
+    let i = 0u64
+    while i < MAX_BULLETS {
+        if s.bullets[i].active {
+            let b = s.bullets[i]
+            let nx = b.x + b.vx * dt
+            let ny = b.y + b.vy * dt
+            s.bullets[i].x = nx
+            s.bullets[i].y = ny
+            s.bullets[i].life = b.life - dt
+            if b.life - dt <= 0.0 || nx < -14.0 || nx > 398.0 || ny < -14.0 || ny > 230.0 {
+                s.bullets[i].active = false
+            } else if b.kind == 0 {
+                let j = 0u64
+                while j < MAX_ENEMIES {
+                    if s.bullets[i].active && s.enemies[j].active {
+                        let e = s.enemies[j]
+                        if e.last_bid != b.bid {
+                            let dx = e.x - nx
+                            let dy = e.y - ny
+                            let rr = e.r + b.r
+                            if dx * dx + dy * dy <= rr * rr {
+                                s.enemies[j].last_bid = b.bid
+                                ev |= damage_enemy(mut s, j, b.damage, nx, ny)
+                                if s.bullets[i].pierce == 0 {
+                                    s.bullets[i].active = false
+                                } else {
+                                    s.bullets[i].pierce -= 1
+                                }
+                            }
+                        }
+                    }
+                    j += 1
+                }
+            } else {
+                // Enemy orb against the player.
+                if s.invuln <= 0.0 && s.mode == MODE_PLAY {
+                    let dx = s.px - nx
+                    let dy = s.py - ny
+                    let rr = ENEMY_BULLET_RADIUS + PLAYER_RADIUS
+                    if dx * dx + dy * dy <= rr * rr {
+                        s.bullets[i].active = false
+                        let he = hurt_player(mut s, nx, ny)
+                        if he != 0 {
+                            ev |= he
+                            if s.mode != MODE_PLAY { return ev }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    ev
+}
+
+// ---------------------------------------------------------------- player
+
+fn hurt_player(mut s: State, src_x: f32, src_y: f32) -> u32 {
+    if s.invuln > 0.0 || s.mode != MODE_PLAY { return 0 }
+    s.hp -= 1
+    s.invuln = HURT_IFRAMES
+    s.dash_t = 0.0
+    let dx0 = s.px - src_x
+    let dy0 = s.py - src_y
+    let d0 = std.f32.sqrt(dx0 * dx0 + dy0 * dy0)
+    let nx = if d0 > 0.01 { dx0 / d0 } else { 0.0 }
+    let ny = if d0 > 0.01 { dy0 / d0 } else { 1.0 }
+    s.pvx = nx * 185.0
+    s.pvy = ny * 185.0
+    s.hitstop = HURT_HITSTOP
+    s.shake = std.f32.max(s.shake, HURT_SHAKE)
+    s.flash = std.f32.max(s.flash, 0.26)
+    s.hurt_flash = 1.0
+    spawn_burst(mut s, s.px, s.py, 14, 120.0, C_CRIMSON, 2.0, 0.55)
+    spawn_burst(mut s, s.px, s.py, 6, 70.0, C_IVORY, 1.0, 0.4)
+    spawn_ring(mut s, s.px, s.py, 4.0, 26.0, C_CRIMSON, 0.35)
+    if s.hp <= 0 {
+        s.hp = 0
+        spawn_burst(mut s, s.px, s.py, 28, 150.0, C_CRIMSON, 2.0, 0.9)
+        spawn_burst(mut s, s.px, s.py, 14, 90.0, C_IVORY, 2.0, 0.8)
+        spawn_ring(mut s, s.px, s.py, 6.0, 60.0, C_CRIMSON, 0.7)
+        s.flash = 0.7
+        s.shake = 9.0
+        end_run(mut s, false)
+        return EV_HURT | EV_DEFEAT
+    }
+    EV_HURT
+}
+
+fn player_dash_hit(mut s: State) -> u32 {
+    let ev = 0u32
+    if s.dash_t <= 0.0 { return 0 }
+    let did = s.dash_id
+    let i = 0u64
+    while i < MAX_ENEMIES {
+        if s.enemies[i].active {
+            let e = s.enemies[i]
+            if e.last_dash != did {
+                let dx = e.x - s.px
+                let dy = e.y - s.py
+                let rr = e.r + PLAYER_RADIUS + 4.0
+                if dx * dx + dy * dy <= rr * rr {
+                    s.enemies[i].last_dash = did
+                    ev |= damage_enemy(mut s, i, DASH_DAMAGE, e.x, e.y)
+                    if s.enemies[i].active && e.kind != E_BOSS {
+                        s.enemies[i].vx = s.dash_dx * DASH_KNOCKBACK
+                        s.enemies[i].vy = s.dash_dy * DASH_KNOCKBACK
+                    }
+                    s.shake = std.f32.max(s.shake, DASH_SHAKE)
+                    spawn_burst(mut s, e.x, e.y, 5, 80.0, C_ROSE, 2.0, 0.32)
+                    ev |= EV_HIT
+                    if s.mode != MODE_PLAY { return ev }
+                }
+            }
+        }
+        i += 1
+    }
+    ev
+}
+
+fn attack_interval(s: State) -> f32 {
+    let quick: f32 = match s.boon_quick {
+        0 => 1.0
+        1 => 0.84
+        2 => 0.706
+        _ => 0.593
+    }
+    let base = FIRE_INTERVAL * quick
+    let pace = if s.frenzy_t > 0.0 { FRENZY_FIRE_MULT } else { 1.0 }
+    base * pace
+}
+
+fn find_target(s: State) -> u64 {
+    let best = MAX_ENEMIES
+    let best_d = 1.0e12
+    let i = 0u64
+    while i < MAX_ENEMIES {
+        if s.enemies[i].active {
+            let dx = s.enemies[i].x - s.px
+            let dy = s.enemies[i].y - s.py
+            let d2 = dx * dx + dy * dy
+            // Favor the boss slightly once it is close enough to matter.
+            let weighted = if s.enemies[i].kind == E_BOSS { d2 * 0.65 } else { d2 }
+            if weighted < best_d {
+                best_d = weighted
+                best = i
+            }
+        }
+        i += 1
+    }
+    best
+}
+
+fn update_shooting(mut s: State, dt: f32) -> u32 {
+    let ev = 0u32
+    if s.shoot_cd > 0.0 {
+        s.shoot_cd -= dt
+        if s.shoot_cd < 0.0 { s.shoot_cd = 0.0 }
+    }
+    if s.shoot_cd > 0.0 { return 0 }
+    let target = find_target(s)
+    if target == MAX_ENEMIES { return 0 }
+    let e = s.enemies[target]
+    let ang = std.f32.atan2(e.y - s.py, e.x - s.px)
+    let extra: u32 = if s.frenzy_t > 0.0 { FRENZY_EXTRA_BOLTS } else { 0 }
+    let n = 1 + s.boon_twin.to_u32() + extra
+    let pierce: u32 = if s.frenzy_t > 0.0 { FRENZY_PIERCE } else { 0 }
+    let k = 0u32
+    while k < n {
+        let off = (k.to_f32() - (n - 1).to_f32() / 2.0) * BOLT_SPREAD
+        let a = ang + off
+        let cs = std.f32.cos(a)
+        let sn = std.f32.sin(a)
+        add_bullet(mut s, 0, s.px + cs * 7.0, s.py + sn * 7.0, cs * BOLT_SPEED, sn * BOLT_SPEED, BOLT_LIFE, BOLT_DAMAGE, BOLT_RADIUS, pierce, 0)
+        k += 1
+    }
+    // A tiny muzzle flash toward the target.
+    let mf_x = s.px + std.f32.cos(ang) * 8.0
+    let mf_y = s.py + std.f32.sin(ang) * 8.0
+    spawn_burst(mut s, mf_x, mf_y, 2, 60.0, C_GOLD_HI, 1.0, 0.18)
+    s.shoot_cd = attack_interval(s)
+    ev |= EV_SHOOT
+    ev
+}
+
+fn update_orbit(mut s: State, dt: f32) -> u32 {
+    let ev = 0u32
+    let fast = if s.frenzy_t > 0.0 { 1.4 } else { 1.0 }
+    s.orbit_angle += ORBIT_SPIN * fast * dt
+    let n = s.boon_orbit.to_u64()
+    if n == 0 { return 0 }
+    let radius = ORBIT_RADIUS + (if s.frenzy_t > 0.0 { 3.5 } else { 0.0 })
+    let k = 0u64
+    while k < n {
+        let a = s.orbit_angle + TAU * k.to_f32() / n.to_f32()
+        let bx = s.px + std.f32.cos(a) * radius
+        let by = s.py + std.f32.sin(a) * radius
+        let j = 0u64
+        while j < MAX_ENEMIES {
+            if s.enemies[j].active && s.enemies[j].orbit_cd <= 0.0 {
+                let dx = s.enemies[j].x - bx
+                let dy = s.enemies[j].y - by
+                let rr = s.enemies[j].r + 4.5
+                if dx * dx + dy * dy <= rr * rr {
+                    s.enemies[j].orbit_cd = ORBIT_COOLDOWN
+                    let dmg = ORBIT_DAMAGE + (if s.frenzy_t > 0.0 { 1 } else { 0 })
+                    ev |= damage_enemy(mut s, j, dmg, bx, by)
+                    s.shake = std.f32.max(s.shake, 1.2)
+                    if s.mode != MODE_PLAY { return ev }
+                }
+            }
+            j += 1
+        }
+        k += 1
+    }
+    ev
+}
+
+fn player_enemy_contact(mut s: State) -> u32 {
+    let ev = 0u32
+    if s.invuln > 0.0 { return 0 }
+    let i = 0u64
+    while i < MAX_ENEMIES {
+        if s.enemies[i].active {
+            let e = s.enemies[i]
+            let dx = s.px - e.x
+            let dy = s.py - e.y
+            let rr = e.r + PLAYER_RADIUS - 0.5
+            if dx * dx + dy * dy <= rr * rr {
+                let he = hurt_player(mut s, e.x, e.y)
+                if he != 0 {
+                    ev |= he
+                    spawn_burst(mut s, s.px, s.py, 10, 95.0, enemy_color(e.kind), 2.0, 0.4)
+                    if s.mode != MODE_PLAY { return ev }
+                    return ev
+                }
+            }
+        }
+        i += 1
+    }
+    ev
+}
+
+// ---------------------------------------------------------------- enemy AI
+
+fn update_enemies(mut s: State, dt: f32) -> u32 {
+    let ev = 0u32
+    let i = 0u64
+    while i < MAX_ENEMIES {
+        if s.enemies[i].active {
+            s.enemies[i].anim += dt
+            if s.enemies[i].flash > 0.0 {
+                s.enemies[i].flash -= dt
+                if s.enemies[i].flash < 0.0 { s.enemies[i].flash = 0.0 }
+            }
+            if s.enemies[i].orbit_cd > 0.0 {
+                s.enemies[i].orbit_cd -= dt
+                if s.enemies[i].orbit_cd < 0.0 { s.enemies[i].orbit_cd = 0.0 }
+            }
+            let kind = s.enemies[i].kind
+            if kind == E_SHADE || kind == E_BRUTE {
+                update_chaser(mut s, i, dt)
+            } else if kind == E_BAT {
+                update_bat(mut s, i, dt)
+            } else if kind == E_WRAITH {
+                update_wraith(mut s, i, dt)
+            } else if kind == E_SPITTER {
+                ev |= update_spitter(mut s, i, dt)
+            } else if kind == E_BOSS {
+                ev |= update_boss(mut s, i, dt)
+            }
+            if s.enemies[i].active && s.enemies[i].kind != E_BOSS {
+                s.enemies[i].x = std.f32.clamp(s.enemies[i].x, -34.0, 418.0)
+                s.enemies[i].y = std.f32.clamp(s.enemies[i].y, -34.0, 250.0)
+            }
+        }
+        i += 1
+    }
+    ev
+}
+
+fn update_chaser(mut s: State, i: u64, dt: f32) {
+    let e = s.enemies[i]
+    let dx = s.px - e.x
+    let dy = s.py - e.y
+    let d = std.f32.max(0.001, std.f32.sqrt(dx * dx + dy * dy))
+    let drag = 1.0 - std.f32.min(1.0, dt * 6.0)
+    s.enemies[i].x = e.x + (dx / d * e.speed + e.vx) * dt
+    s.enemies[i].y = e.y + (dy / d * e.speed + e.vy) * dt
+    s.enemies[i].vx = e.vx * drag
+    s.enemies[i].vy = e.vy * drag
+}
+
+fn update_bat(mut s: State, i: u64, dt: f32) {
+    let e = s.enemies[i]
+    let dx = s.px - e.x
+    let dy = s.py - e.y
+    let d = std.f32.max(0.001, std.f32.sqrt(dx * dx + dy * dy))
+    let nx = dx / d
+    let ny = dy / d
+    let weave = std.f32.sin(e.anim * 10.5) * 0.8
+    let vx0 = nx - ny * weave
+    let vy0 = ny + nx * weave
+    let vl = std.f32.max(0.001, std.f32.sqrt(vx0 * vx0 + vy0 * vy0))
+    let drag = 1.0 - std.f32.min(1.0, dt * 8.0)
+    s.enemies[i].x = e.x + (vx0 / vl * e.speed + e.vx) * dt
+    s.enemies[i].y = e.y + (vy0 / vl * e.speed + e.vy) * dt
+    s.enemies[i].vx = e.vx * drag
+    s.enemies[i].vy = e.vy * drag
+}
+
+fn update_wraith(mut s: State, i: u64, dt: f32) -> u32 {
+    let e = s.enemies[i]
+    if e.state == 0 {
+        // Approach the player, then lock a charge line.
+        let dx = s.px - e.x
+        let dy = s.py - e.y
+        let d = std.f32.max(0.001, std.f32.sqrt(dx * dx + dy * dy))
+        let drag = 1.0 - std.f32.min(1.0, dt * 7.0)
+        s.enemies[i].x = e.x + (dx / d * e.speed + e.vx) * dt
+        s.enemies[i].y = e.y + (dy / d * e.speed + e.vy) * dt
+        s.enemies[i].vx = e.vx * drag
+        s.enemies[i].vy = e.vy * drag
+        s.enemies[i].ai_t = e.ai_t - dt
+        if e.ai_t - dt <= 0.0 && d < WRAITH_TRIGGER_RANGE && d > 5.0 {
+            s.enemies[i].state = 1
+            s.enemies[i].timer = WRAITH_TELEGRAPH
+            s.enemies[i].vx = dx / d * WRAITH_DASH_SPEED
+            s.enemies[i].vy = dy / d * WRAITH_DASH_SPEED
+        }
+    } else if e.state == 1 {
+        // Telegraph: hold still, flash, show the line.
+        s.enemies[i].timer = e.timer - dt
+        if e.timer - dt <= 0.0 {
+            s.enemies[i].state = 2
+            s.enemies[i].timer = WRAITH_DASH_TIME
+            spawn_burst(mut s, e.x, e.y, 6, 70.0, C_CYAN, 1.0, 0.3)
+        }
+    } else {
+        // Charge.
+        let nx = std.f32.clamp(e.x + e.vx * dt, -30.0, 414.0)
+        let ny = std.f32.clamp(e.y + e.vy * dt, -30.0, 246.0)
+        s.enemies[i].x = nx
+        s.enemies[i].y = ny
+        s.enemies[i].timer = e.timer - dt
+        add_particle(mut s, 0, e.x, e.y, rand_range(mut s, -14.0, 14.0), rand_range(mut s, -14.0, 14.0), 0.28, 2.0, 2.0, C_STEEL, 2.0)
+        if e.timer - dt <= 0.0 {
+            s.enemies[i].state = 0
+            s.enemies[i].vx = 0.0
+            s.enemies[i].vy = 0.0
+            s.enemies[i].ai_t = WRAITH_REST
+        }
+    }
+    0
+}
+
+fn update_spitter(mut s: State, i: u64, dt: f32) -> u32 {
+    let e = s.enemies[i]
+    let dx = s.px - e.x
+    let dy = s.py - e.y
+    let d = std.f32.max(0.001, std.f32.sqrt(dx * dx + dy * dy))
+    if e.state == 0 {
+        // Keep a comfortable firing distance, strafing in between.
+        let mx0 = if d < SPITTER_KEEP_MIN { -dx / d } else if d > SPITTER_KEEP_MAX { dx / d } else { 0.0 }
+        let my0 = if d < SPITTER_KEEP_MIN { -dy / d } else if d > SPITTER_KEEP_MAX { dy / d } else { 0.0 }
+        let sgn: f32 = if e.ai_sub == 0 { 1.0 } else { -1.0 }
+        let wobble = if d < SPITTER_KEEP_MIN || d > SPITTER_KEEP_MAX { 0.35 } else { 0.85 }
+        let mx = mx0 - dy / d * sgn * wobble
+        let my = my0 + dx / d * sgn * wobble
+        let drag = 1.0 - std.f32.min(1.0, dt * 7.0)
+        s.enemies[i].x = std.f32.clamp(e.x + (mx * e.speed + e.vx) * dt, ARENA_L + 4.0, ARENA_R - 4.0)
+        s.enemies[i].y = std.f32.clamp(e.y + (my * e.speed + e.vy) * dt, ARENA_T + 4.0, ARENA_B - 4.0)
+        s.enemies[i].vx = e.vx * drag
+        s.enemies[i].vy = e.vy * drag
+        s.enemies[i].ai_t = e.ai_t - dt
+        if e.ai_t - dt <= 0.0 {
+            s.enemies[i].state = 1
+            s.enemies[i].timer = SPITTER_TELEGRAPH
+        }
+    } else {
+        // Telegraph, then fire a three-orb fan.
+        s.enemies[i].timer = e.timer - dt
+        if e.timer - dt <= 0.0 {
+            let ang = std.f32.atan2(dy, dx)
+            let speed = ENEMY_BULLET_SPEED
+            let k = 0u32
+            while k < 3 {
+                let a = ang + (k.to_f32() - 1.0) * 0.22
+                let bx = e.x + std.f32.cos(a) * 7.0
+                let by = e.y + std.f32.sin(a) * 7.0
+                add_bullet(mut s, 1, bx, by, std.f32.cos(a) * speed, std.f32.sin(a) * speed, ENEMY_BULLET_LIFE, 1, ENEMY_BULLET_RADIUS, 0, 0)
+                k += 1
+            }
+            spawn_burst(mut s, e.x, e.y, 5, 55.0, C_MAGENTA, 1.5, 0.3)
+            s.enemies[i].state = 0
+            s.enemies[i].ai_t = SPITTER_COOLDOWN + rand_range(mut s, 0.0, 0.5)
+            s.enemies[i].ai_sub = if e.ai_sub == 0 { 1 } else { 0 }
+        }
+    }
+    0
+}
+
+fn update_boss(mut s: State, i: u64, dt: f32) -> u32 {
+    let e = s.enemies[i]
+    let mut_ev = 0u32
+    let dx = s.px - e.x
+    let dy = s.py - e.y
+    let d = std.f32.max(0.001, std.f32.sqrt(dx * dx + dy * dy))
+    let enraged = e.phase == 1
+    let idle: f32 = if enraged { BOSS_ENRAGED_IDLE } else { BOSS_IDLE }
+    let orb_speed: f32 = if enraged { BOSS_BULLET_SPEED_ENRAGED } else { BOSS_BULLET_SPEED }
+
+    if !enraged && e.hp * 2 <= BOSS_HP {
+        // Phase two.
+        s.enemies[i].phase = 1
+        s.enemies[i].flash = 0.35
+        s.enemies[i].state = 0
+        s.enemies[i].vx = 0.0
+        s.enemies[i].vy = 0.0
+        s.enemies[i].ai_t = 0.75
+        s.shake = std.f32.max(s.shake, 6.0)
+        spawn_ring(mut s, e.x, e.y, 10.0, 82.0, C_CRIMSON, 0.6)
+        spawn_burst(mut s, e.x, e.y, 24, 120.0, C_CRIMSON, 2.0, 0.7)
+        mut_ev |= EV_BOSS
+        return mut_ev
+    }
+
+    if e.state == 0 {
+        // Hover toward the player, slowly.
+        if d > 58.0 {
+            s.enemies[i].x = std.f32.clamp(e.x + dx / d * e.speed * dt, ARENA_L + 26.0, ARENA_R - 26.0)
+            s.enemies[i].y = std.f32.clamp(e.y + dy / d * e.speed * dt, ARENA_T + 32.0, ARENA_B - 26.0)
+        }
+        s.enemies[i].ai_t = e.ai_t - dt
+        if e.ai_t - dt <= 0.0 {
+            let atk = e.ai_sub % 4
+            s.enemies[i].ai_sub = ((e.ai_sub.to_u32() + 1) % 4).to_u8()
+            if atk == 0 {
+                s.enemies[i].state = 1
+                s.enemies[i].timer = if enraged { 0.42 } else { 0.56 }
+            } else if atk == 1 {
+                s.enemies[i].state = 2
+                s.enemies[i].timer = 0.4
+            } else if atk == 2 {
+                s.enemies[i].state = 3
+                s.enemies[i].timer = 0.62
+            } else {
+                s.enemies[i].state = 4
+                s.enemies[i].timer = if enraged { 0.5 } else { 0.62 }
+                if d > 1.0 {
+                    s.enemies[i].vx = dx / d
+                    s.enemies[i].vy = dy / d
+                } else {
+                    s.enemies[i].vx = 0.0
+                    s.enemies[i].vy = 1.0
+                }
+            }
+        }
+    } else if e.state == 1 {
+        // Ring of orbs.
+        s.enemies[i].timer = e.timer - dt
+        if e.timer - dt <= 0.0 {
+            let n: u32 = if enraged { BOSS_RING_COUNT_ENRAGED } else { BOSS_RING_COUNT }
+            let offset = s.time * 0.45
+            let k = 0u32
+            while k < n {
+                let a = offset + TAU * k.to_f32() / n.to_f32()
+                let bx = e.x + std.f32.cos(a) * 10.0
+                let by = e.y + std.f32.sin(a) * 10.0
+                add_bullet(mut s, 1, bx, by, std.f32.cos(a) * orb_speed, std.f32.sin(a) * orb_speed, ENEMY_BULLET_LIFE, 1, 3.2, 0, 1)
+                k += 1
+            }
+            spawn_ring(mut s, e.x, e.y, 10.0, 32.0, C_MAGENTA, 0.35)
+            if enraged {
+                s.enemies[i].state = 6
+                s.enemies[i].timer = 0.3
+            } else {
+                s.enemies[i].state = 0
+                s.enemies[i].ai_t = idle
+            }
+        }
+    } else if e.state == 6 {
+        // Second, offset ring for phase two.
+        s.enemies[i].timer = e.timer - dt
+        if e.timer - dt <= 0.0 {
+            let n: u32 = BOSS_RING_COUNT_ENRAGED / 2
+            let offset = -s.time * 0.35 + 0.2
+            let k = 0u32
+            while k < n {
+                let a = offset + TAU * k.to_f32() / n.to_f32()
+                add_bullet(mut s, 1, e.x + std.f32.cos(a) * 9.0, e.y + std.f32.sin(a) * 9.0, std.f32.cos(a) * orb_speed * 0.86, std.f32.sin(a) * orb_speed * 0.86, ENEMY_BULLET_LIFE, 1, 3.0, 0, 1)
+                k += 1
+            }
+            s.enemies[i].state = 0
+            s.enemies[i].ai_t = idle
+        }
+    } else if e.state == 2 {
+        // Aimed fan.
+        s.enemies[i].timer = e.timer - dt
+        if e.timer - dt <= 0.0 {
+            let ang = std.f32.atan2(dy, dx)
+            let n: u32 = if enraged { BOSS_AIM_COUNT + 2 } else { BOSS_AIM_COUNT }
+            let spread: f32 = if enraged { 0.15 } else { 0.19 }
+            let k = 0u32
+            while k < n {
+                let a = ang + (k.to_f32() - (n - 1).to_f32() / 2.0) * spread
+                add_bullet(mut s, 1, e.x + std.f32.cos(a) * 9.0, e.y + std.f32.sin(a) * 9.0, std.f32.cos(a) * (orb_speed + 12.0), std.f32.sin(a) * (orb_speed + 12.0), ENEMY_BULLET_LIFE, 1, 3.0, 0, 1)
+                k += 1
+            }
+            spawn_burst(mut s, e.x, e.y, 6, 80.0, C_MAGENTA, 1.5, 0.3)
+            s.enemies[i].state = 0
+            s.enemies[i].ai_t = idle
+        }
+    } else if e.state == 3 {
+        // Summon adds from the edges.
+        s.enemies[i].timer = e.timer - dt
+        if e.timer - dt <= 0.0 {
+            let adds: u32 = if enraged { BOSS_ADDS + 1 } else { BOSS_ADDS }
+            let k = 0u32
+            while k < adds {
+                let kind: u8 = if (k % 2) == 0 { E_SHADE } else { E_BAT }
+                spawn_at_edge(mut s, kind)
+                k += 1
+            }
+            spawn_ring(mut s, e.x, e.y, 10.0, 44.0, C_VIOLET, 0.45)
+            s.enemies[i].state = 0
+            s.enemies[i].ai_t = idle + 0.35
+            mut_ev |= EV_BOSS
+        }
+    } else if e.state == 4 {
+        // Charge telegraph: direction is locked in vx/vy.
+        s.enemies[i].timer = e.timer - dt
+        if e.timer - dt <= 0.0 {
+            let cs: f32 = if enraged { BOSS_CHARGE_SPEED_ENRAGED } else { BOSS_CHARGE_SPEED }
+            s.enemies[i].state = 5
+            s.enemies[i].timer = 0.48
+            s.enemies[i].vx = e.vx * cs
+            s.enemies[i].vy = e.vy * cs
+            spawn_burst(mut s, e.x, e.y, 10, 90.0, C_CRIMSON, 2.0, 0.4)
+        }
+    } else if e.state == 5 {
+        // Charge!
+        let tx = e.x + e.vx * dt
+        let ty = e.y + e.vy * dt
+        let nx = std.f32.clamp(tx, ARENA_L + 20.0, ARENA_R - 20.0)
+        let ny = std.f32.clamp(ty, ARENA_T + 30.0, ARENA_B - 20.0)
+        s.enemies[i].x = nx
+        s.enemies[i].y = ny
+        s.enemies[i].timer = e.timer - dt
+        add_particle(mut s, 0, e.x, e.y, rand_range(mut s, -18.0, 18.0), rand_range(mut s, -18.0, 18.0), 0.35, 3.0, 3.0, C_CRIMSON, 2.0)
+        let stuck = (tx - nx).abs() > 0.01 || (ty - ny).abs() > 0.01
+        if e.timer - dt <= 0.0 || stuck {
+            s.enemies[i].state = 0
+            s.enemies[i].vx = 0.0
+            s.enemies[i].vy = 0.0
+            s.enemies[i].ai_t = idle
+            s.shake = std.f32.max(s.shake, 3.0)
+            spawn_ring(mut s, nx, ny, 6.0, 30.0, C_CRIMSON, 0.3)
+        }
+    }
+    mut_ev
+}
+
+// ---------------------------------------------------------------- tide flow
+
+fn update_tide(mut s: State, dt: f32) -> u32 {
+    let ev = 0u32
+    if s.tide >= NUM_TIDES { return 0 }
+    s.tide_t -= dt
+    if s.tide_t <= 0.0 {
+        // Tide cleared. Banish whatever is left in a puff of embers.
+        s.tide_t = 0.0
+        clear_bullets(mut s)
+        banish_all(mut s)
+        ev |= EV_CLEAR
+        if s.tide == 2 || s.tide == 4 || s.tide == 6 {
+            roll_boons(mut s)
+            s.mode = MODE_BOON
+            s.mode_t = 0.0
+            s.banner_t = 0.0
+            s.banner_kind = 0
+            return ev | EV_BOON_OPEN
+        }
+        return ev | start_tide(mut s, s.tide + 1)
+    }
+    s.spawn_t -= dt
+    if s.spawn_t <= 0.0 {
+        if active_enemy_count(s) < tide_cap(s.tide) {
+            let roll = rand_u32(mut s) % 100
+            let kind = pick_kind(s.tide, roll)
+            spawn_at_edge(mut s, kind)
+            s.spawn_t = spawn_interval(s.tide) * rand_range(mut s, 0.85, 1.15)
+        } else {
+            s.spawn_t = 0.2
+        }
+    }
+    ev
+}
+
+// ---------------------------------------------------------------- main step
+
+fn update_play(mut s: State, keys: u32, pressed: u32, dt: f32) -> u32 {
+    let ev = 0u32
+    s.mode_t += dt
+    s.run_time += dt
+
+    if s.invuln > 0.0 {
+        s.invuln -= dt
+        if s.invuln < 0.0 { s.invuln = 0.0 }
+    }
+    if s.dash_cd > 0.0 {
+        s.dash_cd -= dt
+        if s.dash_cd < 0.0 { s.dash_cd = 0.0 }
+    }
+    if s.combo_t > 0.0 {
+        s.combo_t -= dt
+        if s.combo_t <= 0.0 {
+            s.combo_t = 0.0
+            s.combo = 0
+        }
+    }
+    if s.banner_t > 0.0 {
+        s.banner_t -= dt
+        if s.banner_t <= 0.0 {
+            s.banner_t = 0.0
+            s.banner_kind = 0
+        }
+    }
+    if s.frenzy_t > 0.0 {
+        s.frenzy_t -= dt
+        if s.frenzy_t < 0.0 { s.frenzy_t = 0.0 }
+    }
+
+    // Input direction.
+    let ix = (if (keys & K_RIGHT) != 0 { 1.0 } else { 0.0 }) - (if (keys & K_LEFT) != 0 { 1.0 } else { 0.0 })
+    let iy = (if (keys & K_DOWN) != 0 { 1.0 } else { 0.0 }) - (if (keys & K_UP) != 0 { 1.0 } else { 0.0 })
+    let has_input = ix != 0.0 || iy != 0.0
+    let dir_x = ix
+    let dir_y = iy
+    let mut_dx = dir_x
+    let mut_dy = dir_y
+    if has_input {
+        let l = std.f32.sqrt(dir_x * dir_x + dir_y * dir_y)
+        mut_dx = dir_x / l
+        mut_dy = dir_y / l
+        s.face_x = mut_dx
+        s.face_y = mut_dy
+    }
+    let in_x = mut_dx
+    let in_y = mut_dy
+
+    // Dash start.
+    if (pressed & K_DASH) != 0 && s.dash_cd <= 0.0 && s.dash_t <= 0.0 {
+        let ddx = if has_input { in_x } else { s.face_x }
+        let ddy = if has_input { in_y } else { s.face_y }
+        let dl = std.f32.sqrt(ddx * ddx + ddy * ddy)
+        let ux = if dl > 0.01 { ddx / dl } else { 0.0 }
+        let uy = if dl > 0.01 { ddy / dl } else { -1.0 }
+        s.dash_dx = ux
+        s.dash_dy = uy
+        s.face_x = ux
+        s.face_y = uy
+        s.dash_t = DASH_TIME
+        s.dash_cd = DASH_CD * (1.0 - 0.2 * s.boon_shadow.to_f32()) * (if s.frenzy_t > 0.0 { 0.78 } else { 1.0 })
+        s.invuln = std.f32.max(s.invuln, DASH_IFRAMES + 0.04 * s.boon_shadow.to_f32())
+        s.dash_id += 1
+        s.shake = std.f32.max(s.shake, DASH_SHAKE)
+        spawn_ring(mut s, s.px, s.py, 3.0, 16.0, C_ROSE, 0.24)
+        spawn_burst(mut s, s.px, s.py, 8, 80.0, C_CRIMSON, 2.0, 0.35)
+        ev |= EV_DASH
+    }
+
+    // Movement.
+    let pact_lvl = s.boon_pact.to_f32()
+    let speed = PLAYER_SPEED * (1.0 + 0.08 * pact_lvl) * (if s.frenzy_t > 0.0 { FRENZY_SPEED_MULT } else { 1.0 })
+    if s.dash_t > 0.0 {
+        s.pvx = s.dash_dx * DASH_SPEED
+        s.pvy = s.dash_dy * DASH_SPEED
+        s.px += s.pvx * dt
+        s.py += s.pvy * dt
+        s.dash_t -= dt
+        add_particle(mut s, 0, s.px - s.dash_dx * 4.0, s.py - s.dash_dy * 4.0, rand_range(mut s, -12.0, 12.0), rand_range(mut s, -12.0, 12.0), 0.22, 2.0, 2.0, C_ROSE, 2.5)
+        if s.dash_t <= 0.0 {
+            s.dash_t = 0.0
+            s.pvx *= 0.3
+            s.pvy *= 0.3
+        }
+    } else {
+        let accel = if has_input { PLAYER_ACCEL } else { PLAYER_BRAKE }
+        let k = std.f32.min(1.0, dt * accel)
+        let tx = if has_input { in_x * speed } else { 0.0 }
+        let ty = if has_input { in_y * speed } else { 0.0 }
+        s.pvx += (tx - s.pvx) * k
+        s.pvy += (ty - s.pvy) * k
+        s.px += s.pvx * dt
+        s.py += s.pvy * dt
+        if (s.frame % 6) == 0 {
+            add_particle(mut s, 2, s.px + rand_range(mut s, -3.0, 3.0), s.py + 4.0, rand_range(mut s, -6.0, 6.0), rand_range(mut s, -22.0, -10.0), 0.45, 1.5, 1.5, C_DARKRED, 0.8)
+        }
+    }
+    s.px = std.f32.clamp(s.px, ARENA_L + 2.0, ARENA_R - 2.0)
+    s.py = std.f32.clamp(s.py, ARENA_T + 2.0, ARENA_B - 2.0)
+
+    // Dash cuts enemies, orbiting blades cut enemies, bolts fly.
+    ev |= player_dash_hit(mut s)
+    if s.mode != MODE_PLAY { return ev }
+    ev |= update_orbit(mut s, dt)
+    if s.mode != MODE_PLAY { return ev }
+    ev |= update_shooting(mut s, dt)
+    if s.mode != MODE_PLAY { return ev }
+
+    // Tide timer and spawning.
+    ev |= update_tide(mut s, dt)
+    if s.mode != MODE_PLAY { return ev }
+
+    // Enemies act, then check contact.
+    ev |= update_enemies(mut s, dt)
+    ev |= player_enemy_contact(mut s)
+    if s.mode != MODE_PLAY { update_fx(mut s, dt); return ev }
+
+    // Bullets, pickups and effects.
+    ev |= update_bullets(mut s, dt)
+    if s.mode != MODE_PLAY { update_fx(mut s, dt); return ev }
+    ev |= update_pickups(mut s, dt)
+    if s.mode != MODE_PLAY { update_fx(mut s, dt); return ev }
+    update_fx(mut s, dt)
+    ev
+}
+
+pub fn step(mut s: State, keys: u32) -> u32 {
+    let pressed = keys & (s.prev_keys ^ 0xFFFFFFFF)
+    s.prev_keys = keys
+    s.frame += 1
+    s.time += STEP_DT
+    let dt = STEP_DT
+
+    if s.mode == MODE_TITLE {
+        if (pressed & (K_CONFIRM | K_DASH)) != 0 {
+            let ev = begin_run(mut s) | EV_START
+            s.prev_keys = keys
+            return ev
+        }
+        return 0
+    }
+
+    if s.mode == MODE_PAUSE {
+        if (pressed & K_PAUSE) != 0 {
+            s.mode = MODE_PLAY
+            s.mode_t = 0.0
+            return EV_RESUME
+        }
+        return 0
+    }
+
+    if s.mode == MODE_BOON {
+        let ev = 0u32
+        s.mode_t += dt
+        if (pressed & K_LEFT) != 0 {
+            s.boon_sel = if s.boon_sel == 0 { 2 } else { s.boon_sel - 1 }
+            ev |= EV_MOVE
+        }
+        if (pressed & K_RIGHT) != 0 {
+            s.boon_sel = (s.boon_sel + 1) % 3
+            ev |= EV_MOVE
+        }
+        let pick = 99u32
+        let mut_pick = pick
+        if (pressed & K_ONE) != 0 { mut_pick = 0 }
+        if (pressed & K_TWO) != 0 { mut_pick = 1 }
+        if (pressed & K_THREE) != 0 { mut_pick = 2 }
+        // Only Enter claims the highlighted card. Space is Dash and must not skip a boon.
+        if (pressed & K_CONFIRM) != 0 { mut_pick = s.boon_sel }
+        if mut_pick < 3 {
+            let id = s.boon_choices[mut_pick]
+            apply_boon(mut s, id)
+            s.mode = MODE_PLAY
+            s.mode_t = 0.0
+            ev |= EV_BOON_PICK
+            ev |= start_tide(mut s, s.tide + 1)
+            s.prev_keys = keys
+        }
+        return ev
+    }
+
+    if s.mode == MODE_OVER || s.mode == MODE_WIN {
+        s.mode_t += dt
+        if s.flash > 0.0 {
+            s.flash -= dt * 2.6
+            if s.flash < 0.0 { s.flash = 0.0 }
+        }
+        if s.hurt_flash > 0.0 {
+            s.hurt_flash -= dt * 2.4
+            if s.hurt_flash < 0.0 { s.hurt_flash = 0.0 }
+        }
+        if s.shake > 0.0 {
+            s.shake -= dt * 26.0
+            if s.shake < 0.0 { s.shake = 0.0 }
+        }
+        if s.banner_t > 0.0 { s.banner_t = 0.0 }
+        update_fx(mut s, dt)
+        if s.mode_t > 0.8 && (pressed & (K_CONFIRM | K_DASH)) != 0 {
+            let ev = begin_run(mut s) | EV_START
+            s.prev_keys = keys
+            return ev
+        }
+        return 0
+    }
+
+    // MODE_PLAY
+    if (pressed & K_PAUSE) != 0 {
+        s.mode = MODE_PAUSE
+        s.mode_t = 0.0
+        return EV_PAUSE
+    }
+    if s.flash > 0.0 {
+        s.flash -= dt * 3.0
+        if s.flash < 0.0 { s.flash = 0.0 }
+    }
+    if s.hurt_flash > 0.0 {
+        s.hurt_flash -= dt * 2.4
+        if s.hurt_flash < 0.0 { s.hurt_flash = 0.0 }
+    }
+    if s.shake > 0.0 {
+        s.shake -= dt * 24.0
+        if s.shake < 0.0 { s.shake = 0.0 }
+    }
+    if s.tide_t <= 0.0 && s.tide < NUM_TIDES { s.tide_t = 0.0 }
+    if s.hitstop > 0.0 {
+        s.hitstop -= dt
+        if s.hitstop < 0.0 { s.hitstop = 0.0 }
+        return 0
+    }
+    return update_play(mut s, keys, pressed, dt)
+}
+
+// ---------------------------------------------------------------- host exports
+
+pub fn init(mut s: State, best: u32) {
+    s = new_state(best)
+    s.mode = MODE_TITLE
+}
+
+pub fn state_size() -> u32 {
+    std.mem.size_of<State>().to_u32()
+}
+
+pub fn set_best(mut s: State, best: u32) {
+    if best > s.best_score { s.best_score = best }
+}
+
+pub fn get_score(s: State) -> u32 { s.score }
+pub fn get_best(s: State) -> u32 { s.best_score }
+pub fn get_mode(s: State) -> u32 { s.mode }
+pub fn get_tide(s: State) -> u32 { s.tide }

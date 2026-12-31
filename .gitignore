@@ -1,0 +1,11 @@
+# local tooling
+.vercel/
+node_modules/
+desktop/.build/
+*.o
+*.tmp
+.DS_Store
+Thumbs.db
+
+# test screenshots and scratch files
+/screenshots/

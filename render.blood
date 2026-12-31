@@ -1,0 +1,1756 @@
+// BLOODTIDE pixel renderer: every pixel on the canvas comes from Blood.
+
+namespace bloodtide
+
+// ---------------------------------------------------------------- color + pixels
+
+pub fn mix_color(a: u32, b: u32, t0: f32) -> u32 {
+    let t = std.f32.clamp(t0, 0.0, 1.0)
+    let ar = ((a >> 16) & 0xFF).to_f32()
+    let ag = ((a >> 8) & 0xFF).to_f32()
+    let ab = (a & 0xFF).to_f32()
+    let br = ((b >> 16) & 0xFF).to_f32()
+    let bg = ((b >> 8) & 0xFF).to_f32()
+    let bb = (b & 0xFF).to_f32()
+    let r = (ar + (br - ar) * t).to_i32()
+    let g = (ag + (bg - ag) * t).to_i32()
+    let bl = (ab + (bb - ab) * t).to_i32()
+    ((r << 16) | (g << 8) | bl).to_u32()
+}
+
+pub fn px(mut fb: [u8], x: i32, y: i32, c: u32) {
+    if x < 0 || y < 0 || x >= W || y >= H { return }
+    let off = (y.to_u64() * FW + x.to_u64()) * 4
+    fb[off] = ((c >> 16) & 0xFF).to_u8()
+    fb[off + 1] = ((c >> 8) & 0xFF).to_u8()
+    fb[off + 2] = (c & 0xFF).to_u8()
+    fb[off + 3] = 255u8
+}
+
+pub fn px_a(mut fb: [u8], x: i32, y: i32, c: u32, a0: u32) {
+    if a0 == 0 { return }
+    if a0 >= 255 {
+        px(mut fb, x, y, c)
+        return
+    }
+    if x < 0 || y < 0 || x >= W || y >= H { return }
+    let off = (y.to_u64() * FW + x.to_u64()) * 4
+    let sr = (c >> 16) & 0xFF
+    let sg = (c >> 8) & 0xFF
+    let sb = c & 0xFF
+    let dr = fb[off].to_u32()
+    let dg = fb[off + 1].to_u32()
+    let db = fb[off + 2].to_u32()
+    let r = (sr * a0 + dr * (255 - a0)) / 255
+    let g = (sg * a0 + dg * (255 - a0)) / 255
+    let b = (sb * a0 + db * (255 - a0)) / 255
+    fb[off] = r.to_u8()
+    fb[off + 1] = g.to_u8()
+    fb[off + 2] = b.to_u8()
+    fb[off + 3] = 255u8
+}
+
+pub fn rect(mut fb: [u8], x: i32, y: i32, w: i32, h: i32, c: u32) {
+    if w <= 0 || h <= 0 { return }
+    let x0 = if x < 0 { 0 } else { x }
+    let y0 = if y < 0 { 0 } else { y }
+    let x1 = if x + w > W { W } else { x + w }
+    let y1 = if y + h > H { H } else { y + h }
+    let yy = y0
+    while yy < y1 {
+        let xx = x0
+        while xx < x1 {
+            let off = (yy.to_u64() * FW + xx.to_u64()) * 4
+            fb[off] = ((c >> 16) & 0xFF).to_u8()
+            fb[off + 1] = ((c >> 8) & 0xFF).to_u8()
+            fb[off + 2] = (c & 0xFF).to_u8()
+            fb[off + 3] = 255u8
+            xx += 1
+        }
+        yy += 1
+    }
+}
+
+pub fn rect_a(mut fb: [u8], x: i32, y: i32, w: i32, h: i32, c: u32, a: u32) {
+    if a == 0 || w <= 0 || h <= 0 { return }
+    if a >= 255 {
+        rect(mut fb, x, y, w, h, c)
+        return
+    }
+    let x0 = if x < 0 { 0 } else { x }
+    let y0 = if y < 0 { 0 } else { y }
+    let x1 = if x + w > W { W } else { x + w }
+    let y1 = if y + h > H { H } else { y + h }
+    let sr = (c >> 16) & 0xFF
+    let sg = (c >> 8) & 0xFF
+    let sb = c & 0xFF
+    let yy = y0
+    while yy < y1 {
+        let xx = x0
+        while xx < x1 {
+            let off = (yy.to_u64() * FW + xx.to_u64()) * 4
+            let dr = fb[off].to_u32()
+            let dg = fb[off + 1].to_u32()
+            let db = fb[off + 2].to_u32()
+            fb[off] = ((sr * a + dr * (255 - a)) / 255).to_u8()
+            fb[off + 1] = ((sg * a + dg * (255 - a)) / 255).to_u8()
+            fb[off + 2] = ((sb * a + db * (255 - a)) / 255).to_u8()
+            fb[off + 3] = 255u8
+            xx += 1
+        }
+        yy += 1
+    }
+}
+
+pub fn line(mut fb: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u32) {
+    line_a(mut fb, x0, y0, x1, y1, c, 255)
+}
+
+pub fn line_a(mut fb: [u8], x0: i32, y0: i32, x1: i32, y1: i32, c: u32, a: u32) {
+    let ax = x0
+    let ay = y0
+    let dx = if x1 >= x0 { x1 - x0 } else { x0 - x1 }
+    let dy = if y1 >= y0 { y1 - y0 } else { y0 - y1 }
+    let sx = if x0 < x1 { 1 } else { -1 }
+    let sy = if y0 < y1 { 1 } else { -1 }
+    let err = dx - dy
+    let steps = 0u32
+    loop {
+        px_a(mut fb, ax, ay, c, a)
+        if ax == x1 && ay == y1 { break }
+        if steps > 700 { break }
+        let e2 = err * 2
+        if e2 > -dy {
+            // Move in x.
+            err -= dy
+            ax += sx
+        }
+        if e2 < dx {
+            err += dx
+            ay += sy
+        }
+        steps += 1
+    }
+}
+
+pub fn circle(mut fb: [u8], cx: i32, cy: i32, r: i32, c: u32) {
+    circle_a(mut fb, cx, cy, r, c, 255)
+}
+
+pub fn circle_a(mut fb: [u8], cx: i32, cy: i32, r: i32, c: u32, a: u32) {
+    if r <= 0 || a == 0 { return }
+    let rr = r * r
+    let y = -r
+    while y <= r {
+        let yy = cy + y
+        if yy >= 0 && yy < H {
+            let x = -r
+            let xmax = r
+            while x <= xmax {
+                if x * x + y * y <= rr {
+                    px_a(mut fb, cx + x, yy, c, a)
+                }
+                x += 1
+            }
+        }
+        y += 1
+    }
+}
+
+pub fn ring_a(mut fb: [u8], cx: i32, cy: i32, r: i32, c: u32, a: u32) {
+    if r <= 0 || a == 0 { return }
+    let ro = r * r
+    let ri = (r - 1) * (r - 1)
+    let y = -r
+    while y <= r {
+        let x = -r
+        while x <= r {
+            let d = x * x + y * y
+            if d <= ro && d > ri {
+                px_a(mut fb, cx + x, cy + y, c, a)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+pub fn ellipse_a(mut fb: [u8], cx: i32, cy: i32, rx: i32, ry: i32, c: u32, a: u32) {
+    if rx <= 0 || ry <= 0 || a == 0 { return }
+    let y = -ry
+    while y <= ry {
+        let yy = cy + y
+        if yy >= 0 && yy < H {
+            let x = -rx
+            while x <= rx {
+                let v = (x * x * ry * ry + y * y * rx * rx).to_f32()
+                let lim = (rx * rx * ry * ry).to_f32()
+                if v <= lim {
+                    px_a(mut fb, cx + x, yy, c, a)
+                }
+                x += 1
+            }
+        }
+        y += 1
+    }
+}
+
+fn ellipse_ring_a(mut fb: [u8], cx: i32, cy: i32, rx: i32, ry: i32, c: u32, a: u32) {
+    if rx <= 1 || ry <= 1 || a == 0 { return }
+    let y = -ry
+    while y <= ry {
+        let yy = cy + y
+        if yy >= 0 && yy < H {
+            let x = -rx
+            while x <= rx {
+                let v = (x * x * ry * ry + y * y * rx * rx).to_f64() / (rx * rx * ry * ry).to_f64()
+                if v <= 1.0 && v > 0.78 {
+                    px_a(mut fb, cx + x, yy, c, a)
+                }
+                x += 1
+            }
+        }
+        y += 1
+    }
+}
+
+pub fn shadow(mut fb: [u8], cx: i32, cy: i32, rx: i32, ry: i32, a: u32) {
+    ellipse_a(mut fb, cx, cy, rx, ry, C_VOID, a)
+}
+
+fn heart_icon(mut fb: [u8], x: i32, y: i32, main_c: u32, hi_c: u32) {
+    px(mut fb, x + 1, y, main_c)
+    px(mut fb, x + 2, y, main_c)
+    px(mut fb, x + 4, y, main_c)
+    px(mut fb, x + 5, y, main_c)
+    rect(mut fb, x, y + 1, 7, 3, main_c)
+    px(mut fb, x + 1, y + 1, hi_c)
+    px(mut fb, x + 2, y + 1, hi_c)
+    rect(mut fb, x + 1, y + 4, 5, 1, main_c)
+    rect(mut fb, x + 2, y + 5, 3, 1, main_c)
+    px(mut fb, x + 3, y + 6, main_c)
+}
+
+// ---------------------------------------------------------------- sprite data
+
+const PLAYER_ROWS: [str; 13] = [
+    "...HHHHH...",
+    "..HCCCCCD..",
+    ".HCCCCCCCD.",
+    ".HCCKKKCCD.",
+    ".HCKEKEKCD.",
+    ".HCCKKKCCD.",
+    "..CCCCCCD..",
+    ".DHCCCCCDD.",
+    "DHHCCCCCCDD",
+    "DCHCCCCCCDD",
+    "DCHCCCCCCDD",
+    ".DCCDCCDCD.",
+    ".D.D..D.D..",
+]
+
+const SHADE_ROWS: [str; 9] = [
+    "..SSSSS..",
+    ".SHSSSSS.",
+    ".SSSSSSS.",
+    ".SESSSES.",
+    ".SSSSSSS.",
+    "..SSSSS..",
+    "..S.S.S..",
+    ".S..S..S.",
+    ".........",
+]
+
+const BAT_A_ROWS: [str; 5] = [
+    "B.......B",
+    "BB.BBB.BB",
+    ".BBKEKBB.",
+    "..BBBBB..",
+    "...B.B...",
+]
+
+const BAT_B_ROWS: [str; 5] = [
+    ".........",
+    "..BBBBB..",
+    ".BBKEKBB.",
+    "BBB.B.BBB",
+    "B.......B",
+]
+
+const WRAITH_ROWS: [str; 13] = [
+    "..WWWWW..",
+    ".WWWWWWW.",
+    ".WWWWWWW.",
+    ".WWKKKWW.",
+    ".WKEKEKW.",
+    ".WWKKKWW.",
+    ".WWWWWWW.",
+    ".BWWWWWB.",
+    "B.BWWWB.B",
+    "..BWWWB..",
+    "..B.W.B..",
+    "...B.B...",
+    "...B.B...",
+]
+
+const SPITTER_ROWS: [str; 11] = [
+    "..P.....P..",
+    "...P...P...",
+    "..PPPPPPP..",
+    ".PPPpPpPPP.",
+    ".PPKKKKKPP.",
+    ".PPKEKEKPP.",
+    ".PPKKKKKPP.",
+    ".PPPpPpPPP.",
+    "..PPPPPPP..",
+    "...T.T.T...",
+    "..T..T..T..",
+]
+
+fn warning_line(mut fb: [u8], x0: i32, y0: i32, nx: f32, ny: f32, length: f32, c: u32, a: u32) {
+    let x1 = x0 + (nx * length).round().to_i32()
+    let y1 = y0 + (ny * length).round().to_i32()
+    line_a(mut fb, x0, y0, x1, y1, c, a)
+    let pxn = -ny
+    let pyn = nx
+    let bx0 = x1 - (nx * 9.0 - pxn * 5.0).round().to_i32()
+    let by0 = y1 - (ny * 9.0 - pyn * 5.0).round().to_i32()
+    let bx1 = x1 - (nx * 9.0 + pxn * 5.0).round().to_i32()
+    let by1 = y1 - (ny * 9.0 + pyn * 5.0).round().to_i32()
+    line_a(mut fb, x1, y1, bx0, by0, c, a)
+    line_a(mut fb, x1, y1, bx1, by1, c, a)
+}
+
+// ---------------------------------------------------------------- player sprite
+
+fn draw_player_sprite(mut fb: [u8], cx: i32, cy: i32, mode: u8, alpha: u32) {
+    let x0 = cx - 5
+    let y0 = cy - 7
+    let r = 0u64
+    while r < 13 {
+        let row = PLAYER_ROWS[r]
+        let col = 0u64
+        while col < row.len() {
+            let ch = row.byte(col)
+            if ch != '.' {
+                let c: u32 = if mode == 1 {
+                    if ch == 'H' { C_ROSE } else if ch == 'C' { C_CRIMSON } else if ch == 'D' { C_RED } else if ch == 'K' { C_RED } else { C_GOLD_HI }
+                } else if mode == 2 {
+                    if ch == 'H' { C_IVORY } else if ch == 'C' { C_ROSE } else if ch == 'D' { C_RED } else if ch == 'K' { 0x3B1020 } else { C_GOLD_HI }
+                } else {
+                    if ch == 'H' { 0xFF6B7D } else if ch == 'C' { C_CRIMSON } else if ch == 'D' { C_DARKRED } else if ch == 'K' { 0x1B0714 } else { C_GOLD_HI }
+                }
+                px_a(mut fb, x0 + col.to_i32(), y0 + r.to_i32(), c, alpha)
+            }
+            col += 1
+        }
+        r += 1
+    }
+}
+
+fn draw_shade_sprite(mut fb: [u8], cx: i32, cy: i32, flash: bool) {
+    let x0 = cx - 4
+    let y0 = cy - 4
+    let r = 0u64
+    while r < 9 {
+        let row = SHADE_ROWS[r]
+        let col = 0u64
+        while col < row.len() {
+            let ch = row.byte(col)
+            if ch != '.' {
+                let c: u32 = if flash { C_WHITE } else if ch == 'S' { 0x5A2478 } else if ch == 'H' { 0x9B54C4 } else { 0xFFC857 }
+                px(mut fb, x0 + col.to_i32(), y0 + r.to_i32(), c)
+            }
+            col += 1
+        }
+        r += 1
+    }
+}
+
+fn draw_shade(mut fb: [u8], e: Enemy, time: f32, ox: i32, oy: i32) {
+    let bob = (std.f32.sin(e.anim * 6.0 + time * 1.5) * 1.3).round().to_i32()
+    let cx = e.x.round().to_i32() + ox
+    let cy = e.y.round().to_i32() + oy + bob
+    shadow(mut fb, cx, e.y.round().to_i32() + oy + 6, 5, 2, 80)
+    draw_shade_sprite(mut fb, cx, cy, e.flash > 0.0)
+    // tiny eye glow
+    if e.flash <= 0.0 {
+        circle_a(mut fb, cx - 2, cy - 1, 3, C_AMBER, 22)
+        circle_a(mut fb, cx + 2, cy - 1, 3, C_AMBER, 22)
+    }
+}
+
+priv fn draw_bat_sprite(mut fb: [u8], cx: i32, cy: i32, frame_b: bool, flash: bool) {
+    let x0 = cx - 4
+    let y0 = cy - 2
+    let r = 0u64
+    while r < 5 {
+        let row: str = if frame_b { BAT_B_ROWS[r] } else { BAT_A_ROWS[r] }
+        let col = 0u64
+        while col < row.len() {
+            let ch = row.byte(col)
+            if ch != '.' {
+                let c: u32 = if flash { C_WHITE } else if ch == 'B' { 0xE04A7A } else if ch == 'K' { 0x2A0A1F } else { C_GOLD_HI }
+                px(mut fb, x0 + col.to_i32(), y0 + r.to_i32(), c)
+            }
+            col += 1
+        }
+        r += 1
+    }
+}
+
+fn draw_bat(mut fb: [u8], e: Enemy, time: f32, ox: i32, oy: i32) {
+    let bob = (std.f32.sin(e.anim * 14.0) * 1.4).round().to_i32()
+    let cx = e.x.round().to_i32() + ox
+    let cy = e.y.round().to_i32() + oy + bob
+    let frame_b = ((e.anim * 13.0).to_i32() % 2) == 0
+    shadow(mut fb, cx, e.y.round().to_i32() + oy + 6, 4, 2, 70)
+    draw_bat_sprite(mut fb, cx, cy, frame_b, e.flash > 0.0)
+}
+
+fn draw_wraith_sprite(mut fb: [u8], cx: i32, cy: i32, pale: bool, alpha: u32) {
+    let x0 = cx - 4
+    let y0 = cy - 6
+    let r = 0u64
+    while r < 13 {
+        let row = WRAITH_ROWS[r]
+        let col = 0u64
+        while col < row.len() {
+            let ch = row.byte(col)
+            if ch != '.' {
+                let c: u32 = if pale {
+                    if ch == 'W' { 0xEFFBFF } else if ch == 'B' { C_CYAN } else if ch == 'K' { 0x141A30 } else { C_WHITE }
+                } else {
+                    if ch == 'W' { 0xD7E4EE } else if ch == 'B' { 0x8797B8 } else if ch == 'K' { 0x1B1830 } else { C_CYAN }
+                }
+                px_a(mut fb, x0 + col.to_i32(), y0 + r.to_i32(), c, alpha)
+            }
+            col += 1
+        }
+        r += 1
+    }
+}
+
+fn draw_wraith(mut fb: [u8], e: Enemy, time: f32, ox: i32, oy: i32) {
+    let cx = e.x.round().to_i32() + ox
+    let bob = (std.f32.sin(e.anim * 4.0) * 1.2).round().to_i32()
+    let cy = e.y.round().to_i32() + oy + bob
+    let pulse = 0.5 + 0.5 * std.f32.sin(time * 20.0)
+
+    if e.state == 1 {
+        // Telegraph: lock line, bright silhouette.
+        let l = std.f32.max(0.001, std.f32.sqrt(e.vx * e.vx + e.vy * e.vy))
+        let nx = e.vx / l
+        let ny = e.vy / l
+        warning_line(mut fb, cx, cy, nx, ny, 105.0, C_CYAN, (70.0 + pulse * 90.0).to_u32())
+        ring_a(mut fb, cx, cy, 11 + (pulse * 4.0).to_i32(), C_CYAN, (90.0 + pulse * 100.0).to_u32())
+    } else if e.state == 2 {
+        // Charge afterimages.
+        let l = std.f32.max(0.001, std.f32.sqrt(e.vx * e.vx + e.vy * e.vy))
+        let bx = cx - (e.vx / l * 9.0).round().to_i32()
+        let by = cy - (e.vy / l * 9.0).round().to_i32()
+        draw_wraith_sprite(mut fb, bx, by, true, 90)
+        draw_wraith_sprite(mut fb, cx - (e.vx / l * 18.0).round().to_i32(), cy - (e.vy / l * 18.0).round().to_i32(), true, 45)
+    }
+
+    shadow(mut fb, cx, e.y.round().to_i32() + oy + 8, 5, 2, 80)
+    let pale = e.flash > 0.0 || (e.state == 1 && pulse > 0.35)
+    draw_wraith_sprite(mut fb, cx, cy, pale, 255)
+}
+
+fn draw_spitter(mut fb: [u8], e: Enemy, time: f32, ox: i32, oy: i32) {
+    let bob = (std.f32.sin(e.anim * 3.8) * 2.2).round().to_i32()
+    let cx = e.x.round().to_i32() + ox
+    let cy = e.y.round().to_i32() + oy + bob
+    let pulse = 0.5 + 0.5 * std.f32.sin(time * 16.0)
+    if e.state == 1 {
+        ring_a(mut fb, cx, cy - 1, 11 + (pulse * 3.0).to_i32(), C_MAGENTA, (90.0 + pulse * 120.0).to_u32())
+        circle_a(mut fb, cx, cy - 1, 9, C_MAGENTA, 40)
+    }
+    shadow(mut fb, cx, e.y.round().to_i32() + oy + 8, 5, 2, 70)
+    let x0 = cx - 5
+    let y0 = cy - 5
+    let r = 0u64
+    while r < 11 {
+        let row = SPITTER_ROWS[r]
+        let col = 0u64
+        while col < row.len() {
+            let ch = row.byte(col)
+            if ch != '.' {
+                let hot = e.state == 1 && pulse > 0.4
+                let c: u32 = if e.flash > 0.0 || hot {
+                    if ch == 'K' { 0x2A0A33 } else if ch == 'T' { C_MAGENTA } else if ch == 'E' { C_WHITE } else { C_PINK }
+                } else {
+                    if ch == 'P' { 0x7A2BD0 } else if ch == 'p' { 0xD06BFF } else if ch == 'K' { 0x200A33 } else if ch == 'E' { 0xFFC2F2 } else { 0x4D238F }
+                }
+                px(mut fb, x0 + col.to_i32(), y0 + r.to_i32(), c)
+            }
+            col += 1
+        }
+        r += 1
+    }
+}
+
+// ---------------------------------------------------------------- brute
+
+fn draw_brute(mut fb: [u8], e: Enemy, time: f32, ox: i32, oy: i32) {
+    let bob = (std.f32.sin(e.anim * 3.4) * 1.2).round().to_i32()
+    let cx = e.x.round().to_i32() + ox
+    let cy = e.y.round().to_i32() + oy + bob
+    let flash = e.flash > 0.0
+    let body: u32 = if flash { C_WHITE } else { 0x3C214D }
+    let hi: u32 = if flash { C_IVORY } else { 0x6D3F88 }
+    let dark: u32 = if flash { C_BONE } else { 0x261330 }
+    let bone: u32 = if flash { C_WHITE } else { 0xD9C7B8 }
+    let core: u32 = if flash { C_GOLD_HI } else { C_CRIMSON }
+    let eye: u32 = if flash { C_VOID } else { C_AMBER }
+
+    shadow(mut fb, cx, e.y.round().to_i32() + oy + 10, 11, 4, 105)
+
+    // Horns.
+    line(mut fb, cx - 5, cy - 4, cx - 8, cy - 9, bone)
+    line(mut fb, cx - 6, cy - 4, cx - 9, cy - 9, bone)
+    line(mut fb, cx - 8, cy - 9, cx - 10, cy - 13, bone)
+    line(mut fb, cx - 9, cy - 9, cx - 11, cy - 13, bone)
+    line(mut fb, cx + 5, cy - 4, cx + 8, cy - 9, bone)
+    line(mut fb, cx + 6, cy - 4, cx + 9, cy - 9, bone)
+    line(mut fb, cx + 8, cy - 9, cx + 10, cy - 13, bone)
+    line(mut fb, cx + 9, cy - 9, cx + 11, cy - 13, bone)
+
+    // Feet and shoulders.
+    circle(mut fb, cx - 4, cy + 8, 3, dark)
+    circle(mut fb, cx + 4, cy + 8, 3, dark)
+    circle(mut fb, cx - 7, cy, 4, body)
+    circle(mut fb, cx + 7, cy, 4, body)
+    circle_a(mut fb, cx - 8, cy - 1, 2, hi, 200)
+
+    // Torso and shoulders.
+    circle(mut fb, cx, cy + 1, 8, dark)
+    circle(mut fb, cx, cy, 7, body)
+    circle_a(mut fb, cx - 2, cy - 2, 4, hi, 170)
+    circle_a(mut fb, cx + 3, cy + 3, 4, dark, 90)
+
+    // Burning core and cracks.
+    let pulse = 0.5 + 0.5 * std.f32.sin(time * 5.0 + e.anim)
+    circle_a(mut fb, cx, cy + 2, 5, C_CRIMSON, (40.0 + pulse * 45.0).to_u32())
+    circle(mut fb, cx, cy + 2, 2, core)
+    px(mut fb, cx, cy + 1, C_GOLD_HI)
+    if !flash {
+        line_a(mut fb, cx - 2, cy + 2, cx - 5, cy, C_CRIMSON, 190)
+        line_a(mut fb, cx + 2, cy + 2, cx + 4, cy + 4, C_CRIMSON, 170)
+        line_a(mut fb, cx + 1, cy + 4, cx + 2, cy + 6, C_RED, 150)
+    }
+
+    // Eyes.
+    rect(mut fb, cx - 4, cy - 4, 2, 2, eye)
+    rect(mut fb, cx + 2, cy - 4, 2, 2, eye)
+    if !flash {
+        circle_a(mut fb, cx - 3, cy - 3, 3, C_AMBER, 26)
+        circle_a(mut fb, cx + 3, cy - 3, 3, C_AMBER, 26)
+    }
+}
+
+// ---------------------------------------------------------------- boss
+
+fn draw_boss_horn(mut fb: [u8], x: i32, y: i32, dir: i32, c: u32) {
+    line(mut fb, x, y, x + dir * 3, y - 4, c)
+    line(mut fb, x, y - 1, x + dir * 3, y - 5, c)
+    line(mut fb, x + dir * 3, y - 4, x + dir * 5, y - 9, c)
+    line(mut fb, x + dir * 3, y - 5, x + dir * 5, y - 10, c)
+    line(mut fb, x + dir * 5, y - 9, x + dir * 4, y - 14, c)
+    line(mut fb, x + dir * 5, y - 10, x + dir * 4, y - 15, c)
+}
+
+fn spike(mut fb: [u8], cx: i32, base_y: i32, w: i32, h: i32, c: u32, tip: u32) {
+    let row = 0
+    while row < h {
+        let ww = w - ((w - 1) * row) / h
+        let yy = base_y - row
+        let cc: u32 = if row >= h - 2 { tip } else { c }
+        rect(mut fb, cx - ww / 2, yy, ww, 1, cc)
+        row += 1
+    }
+}
+
+fn draw_boss(mut fb: [u8], e: Enemy, time: f32, ox: i32, oy: i32) {
+    let bob = (std.f32.sin(e.anim * 2.1) * 2.4).round().to_i32()
+    let cx = e.x.round().to_i32() + ox
+    let cy = e.y.round().to_i32() + oy + bob
+    let enraged = e.phase == 1
+    let pulse = 0.5 + 0.5 * std.f32.sin(time * 5.2)
+
+    shadow(mut fb, cx, cy + 24, 24, 7, 125)
+
+    // Aura.
+    let aura_c: u32 = if enraged { C_CRIMSON } else { C_DEEP }
+    circle_a(mut fb, cx, cy + 3, 32 + (pulse * 2.0).to_i32(), aura_c, if enraged { 30 } else { 24 })
+    ring_a(mut fb, cx, cy + 3, 28 + (pulse * 3.0).to_i32(), if enraged { C_CRIMSON } else { C_DARKRED }, (45.0 + pulse * 45.0).to_u32())
+
+    // Cloak.
+    let row: i32 = 0
+    while row < 20 {
+        let w = 9 + (row * 3) / 4
+        let sway = (std.f32.sin(time * 2.6 + row.to_f32() * 0.55) * 2.0).round().to_i32()
+        let c: u32 = if row < 5 { 0x7E1028 } else if row < 13 { 0x5A0B1E } else { 0x380714 }
+        rect(mut fb, cx - w + sway, cy + 5 + row, w * 2, 1, c)
+        row += 1
+    }
+    // Tattered cloak tips.
+    rect(mut fb, cx - 18, cy + 25, 3, 4, 0x380714)
+    rect(mut fb, cx - 8, cy + 25, 4, 3, 0x380714)
+    rect(mut fb, cx + 5, cy + 25, 4, 5, 0x380714)
+    rect(mut fb, cx + 15, cy + 25, 3, 3, 0x380714)
+
+    // Horns behind the skull.
+    let horn_c: u32 = if enraged { 0xF08A96 } else { 0xCBB79B }
+    draw_boss_horn(mut fb, cx - 11, cy - 4, -1, horn_c)
+    draw_boss_horn(mut fb, cx + 11, cy - 4, 1, horn_c)
+
+    let bone: u32 = if enraged { 0xF2D6C8 } else { 0xD9C7B8 }
+    let bone_hi: u32 = if enraged { 0xFFF1E4 } else { C_IVORY }
+    let bone_sh: u32 = if enraged { 0xC28F84 } else { 0x9A8472 }
+
+    // Jaw and cheeks.
+    rect(mut fb, cx - 8, cy + 3, 16, 9, bone_sh)
+    circle(mut fb, cx - 8, cy + 3, 6, bone)
+    circle(mut fb, cx + 8, cy + 3, 6, bone_sh)
+    // Cranium.
+    circle(mut fb, cx, cy - 3, 14, bone_sh)
+    circle(mut fb, cx - 1, cy - 4, 13, bone)
+    circle(mut fb, cx - 4, cy - 8, 7, bone_hi)
+    circle_a(mut fb, cx + 5, cy - 1, 11, bone_sh, 60)
+    // Front jaw.
+    rect(mut fb, cx - 7, cy + 4, 14, 7, bone)
+    rect(mut fb, cx + 2, cy + 4, 5, 7, bone_sh)
+    rect(mut fb, cx - 6, cy + 3, 12, 2, bone)
+
+    // Eye sockets and burning pupils.
+    circle(mut fb, cx - 6, cy - 3, 4, 0x140511)
+    circle(mut fb, cx + 6, cy - 3, 4, 0x140511)
+    circle(mut fb, cx - 6, cy - 3, 2, C_CRIMSON)
+    circle(mut fb, cx + 6, cy - 3, 2, C_CRIMSON)
+    px(mut fb, cx - 6, cy - 3, if enraged { C_GOLD_HI } else { C_ROSE })
+    px(mut fb, cx + 6, cy - 3, if enraged { C_GOLD_HI } else { C_ROSE })
+    circle_a(mut fb, cx - 6, cy - 3, 6, C_CRIMSON, if enraged { 70 } else { 42 })
+    circle_a(mut fb, cx + 6, cy - 3, 6, C_CRIMSON, if enraged { 70 } else { 42 })
+
+    // Nose and teeth.
+    px(mut fb, cx, cy + 3, 0x4A2436)
+    px(mut fb, cx - 1, cy + 4, 0x4A2436)
+    px(mut fb, cx + 1, cy + 4, 0x4A2436)
+    rect(mut fb, cx - 5, cy + 8, 10, 2, 0x260A16)
+    px(mut fb, cx - 4, cy + 8, bone_hi)
+    px(mut fb, cx - 1, cy + 8, bone_hi)
+    px(mut fb, cx + 2, cy + 8, bone_hi)
+    px(mut fb, cx + 4, cy + 8, bone_hi)
+
+    // Cracks.
+    if enraged {
+        line_a(mut fb, cx - 10, cy - 10, cx - 7, cy - 6, C_CRIMSON, 200)
+        line_a(mut fb, cx + 10, cy - 11, cx + 8, cy - 7, C_CRIMSON, 200)
+        line_a(mut fb, cx + 11, cy + 2, cx + 8, cy + 5, C_CRIMSON, 200)
+    } else {
+        line_a(mut fb, cx + 2, cy - 14, cx + 4, cy - 10, bone_sh, 180)
+        line_a(mut fb, cx + 4, cy - 10, cx + 2, cy - 7, bone_sh, 180)
+        line_a(mut fb, cx - 11, cy - 9, cx - 8, cy - 6, bone_sh, 160)
+    }
+
+    // Crown.
+    let band_y = cy - 16
+    let gold_c: u32 = if enraged { C_GOLD_HI } else { C_GOLD }
+    let gold_hi: u32 = if enraged { C_WHITE } else { C_GOLD_HI }
+    spike(mut fb, cx - 8, band_y, 5, 5, gold_c, gold_hi)
+    spike(mut fb, cx - 4, band_y, 5, 7, gold_c, gold_hi)
+    spike(mut fb, cx, band_y, 6, 10, gold_c, gold_hi)
+    spike(mut fb, cx + 4, band_y, 5, 7, gold_c, gold_hi)
+    spike(mut fb, cx + 8, band_y, 5, 5, gold_c, gold_hi)
+    rect(mut fb, cx - 10, band_y, 20, 4, gold_c)
+    rect(mut fb, cx - 10, band_y, 20, 1, gold_hi)
+    rect(mut fb, cx - 10, band_y + 3, 20, 1, 0xA9772C)
+    circle(mut fb, cx, band_y + 1, 2, C_CRIMSON)
+    px(mut fb, cx, band_y, C_GOLD_HI)
+
+    // Hit flash.
+    if e.flash > 0.0 {
+        let fa = (e.flash / 0.11 * 100.0).to_u32()
+        circle_a(mut fb, cx, cy - 3, 16, C_WHITE, fa)
+    }
+
+    // Attack telegraphs.
+    if e.state == 4 {
+        // Charge line.
+        let l = std.f32.max(0.001, std.f32.sqrt(e.vx * e.vx + e.vy * e.vy))
+        let nx = e.vx / l
+        let ny = e.vy / l
+        warning_line(mut fb, cx, cy, nx, ny, 240.0, C_CRIMSON, (100.0 + pulse * 120.0).to_u32())
+        ring_a(mut fb, cx, cy, 28 + (pulse * 4.0).to_i32(), C_CRIMSON, 170)
+    } else if e.state == 5 {
+        ring_a(mut fb, cx, cy, 24, C_CRIMSON, 120)
+    } else if e.state == 1 || e.state == 6 || e.state == 2 {
+        ring_a(mut fb, cx, cy, 26 + (pulse * 5.0).to_i32(), C_MAGENTA, (90.0 + pulse * 110.0).to_u32())
+        circle_a(mut fb, cx, cy, 10 + (pulse * 3.0).to_i32(), C_MAGENTA, 45)
+    } else if e.state == 3 {
+        ring_a(mut fb, cx, cy, 28 + (pulse * 4.0).to_i32(), C_VIOLET, (110.0 + pulse * 90.0).to_u32())
+    }
+}
+
+fn draw_enemy(mut fb: [u8], e: Enemy, time: f32, ox: i32, oy: i32) {
+    if e.kind == E_SHADE { draw_shade(mut fb, e, time, ox, oy) }
+    else if e.kind == E_BAT { draw_bat(mut fb, e, time, ox, oy) }
+    else if e.kind == E_BRUTE { draw_brute(mut fb, e, time, ox, oy) }
+    else if e.kind == E_WRAITH { draw_wraith(mut fb, e, time, ox, oy) }
+    else if e.kind == E_SPITTER { draw_spitter(mut fb, e, time, ox, oy) }
+}
+
+// ---------------------------------------------------------------- backdrop
+
+fn tower(mut fb: [u8], x: i32, w: i32, top: i32, bottom: i32, roof: i32, c: u32, time: f32, seed: f32) {
+    rect(mut fb, x, top, w, bottom - top, c)
+    let r = 0
+    while r < roof {
+        let ww = w - (w * r) / roof
+        if ww < 1 { } else {
+            rect(mut fb, x + (w - ww) / 2, top - 1 - r, ww, 1, c)
+        }
+        r += 1
+    }
+    if w >= 10 {
+        let wx = x + w / 2 - 1
+        let flick = 0.55 + 0.45 * std.f32.sin(time * 3.1 + seed)
+        let wc = mix_color(0x240814, C_AMBER, flick)
+        rect(mut fb, wx, top + 6, 2, 3, wc)
+        if w >= 14 {
+            rect(mut fb, wx + 4, top + 11, 2, 3, mix_color(0x240814, C_GOLD, flick * 0.8))
+            rect(mut fb, wx - 5, top + 16, 2, 2, wc)
+        }
+    }
+}
+
+fn draw_candles(mut fb: [u8], x: i32, y: i32, time: f32, seed: f32) {
+    // Three short candles with flickering flames.
+    let k: i32 = 0
+    while k < 3 {
+        let cx = x + (k - 1) * 6
+        let h = 4 + k * 2
+        let top = y - h
+        rect(mut fb, cx, top, 3, h, 0x5A3A4E)
+        rect(mut fb, cx, top, 1, h, 0x8C6478)
+        let fl = (std.f32.sin(time * 11.0 + seed + k.to_f32() * 2.1) * 0.8).round().to_i32()
+        let glow = 20 + ((std.f32.sin(time * 13.0 + k.to_f32()) + 1.0) * 10.0).to_i32()
+        circle_a(mut fb, cx + 1, top - 3, 7, C_AMBER, glow.to_u32())
+        px(mut fb, cx + 1 + fl, top - 5, C_GOLD_HI)
+        px(mut fb, cx + 1, top - 4, C_GOLD)
+        px(mut fb, cx + 1, top - 3, C_AMBER)
+        px(mut fb, cx + 1, top - 2, C_CRIMSON)
+        k += 1
+    }
+}
+
+fn draw_background(mut fb: [u8], s: State, title: bool) {
+    let time = s.time
+
+    // Sky and floor gradient.
+    let y = 0
+    while y < H {
+        let c: u32 = if y < 90 {
+            mix_color(0x05030B, 0x1B0B24, y.to_f32() / 90.0)
+        } else {
+            mix_color(0x190A21, 0x07040D, (y - 90).to_f32() / 126.0)
+        }
+        rect(mut fb, 0, y, W, 1, c)
+        y += 1
+    }
+
+    // Stars.
+    let i = 0u32
+    while i < 36 {
+        let sx = ((i * 127 + 41) % 372 + 6).to_i32()
+        let sy = ((i * 53 + 11) % 62 + 3).to_i32()
+        let tw = 0.42 + 0.36 * std.f32.sin(time * (0.9 + i.to_f32() * 0.05) + i.to_f32() * 1.7)
+        let tc = mix_color(0x1B0B24, C_IVORY, tw)
+        px(mut fb, sx, sy, tc)
+        if (i % 9) == 0 {
+            let rc = mix_color(0x1B0B24, C_ROSE, tw * 0.7)
+            px(mut fb, sx - 1, sy, rc)
+            px(mut fb, sx + 1, sy, rc)
+            px(mut fb, sx, sy - 1, rc)
+            px(mut fb, sx, sy + 1, rc)
+        }
+        i += 1
+    }
+
+    // Blood moon.
+    let mx = 326
+    let my = 44
+    circle_a(mut fb, mx, my, 38, C_DARKRED, 16)
+    circle_a(mut fb, mx, my, 29, C_DARKRED, 28)
+    circle(mut fb, mx, my, 21, if title { 0x8A1A32 } else { 0x7C1830 })
+    circle_a(mut fb, mx + 4, my + 5, 20, 0x4D0A1E, 85)
+    circle_a(mut fb, mx - 2, my - 3, 18, 0xB62B45, 150)
+    circle_a(mut fb, mx + 6, my - 7, 4, 0x6D1228, 150)
+    circle_a(mut fb, mx - 5, my + 7, 5, 0x6D1228, 135)
+    circle_a(mut fb, mx + 9, my + 4, 3, 0x6D1228, 135)
+    circle_a(mut fb, mx - 9, my - 5, 2, 0xC74457, 100)
+    ellipse_a(mut fb, mx - 10, my + 9, 31, 4, 0x12071B, 170)
+    ellipse_a(mut fb, mx + 13, my - 6, 22, 3, 0x14081E, 120)
+
+    // Castle skyline silhouette.
+    let stone_c = 0x090512
+    rect(mut fb, 0, 80, 86, 10, stone_c)
+    tower(mut fb, 5, 14, 58, 90, 12, stone_c, time, 0.3)
+    tower(mut fb, 25, 20, 48, 90, 16, stone_c, time, 1.4)
+    tower(mut fb, 50, 12, 62, 90, 10, stone_c, time, 2.2)
+    rect(mut fb, 320, 80, 64, 10, stone_c)
+    tower(mut fb, 332, 14, 60, 90, 11, stone_c, time, 0.9)
+    tower(mut fb, 351, 22, 50, 90, 15, stone_c, time, 2.7)
+    tower(mut fb, 374, 10, 64, 90, 9, stone_c, time, 1.9)
+    rect_a(mut fb, 0, 88, W, 2, C_DEEP, 110)
+
+    // Floor perspective lines.
+    line_a(mut fb, 0, 98, W - 1, 98, C_FOG, 38)
+    line_a(mut fb, 0, 110, W - 1, 110, C_FOG, 34)
+    line_a(mut fb, 0, 126, W - 1, 126, C_FOG, 32)
+    line_a(mut fb, 0, 146, W - 1, 146, C_FOG, 30)
+    line_a(mut fb, 0, 170, W - 1, 170, C_FOG, 28)
+    line_a(mut fb, 0, 198, W - 1, 198, C_FOG, 26)
+    let k: i32 = 0
+    while k <= 8 {
+        line_a(mut fb, 192, 88, -64 + k * 64, 215, C_FOG, 28)
+        k += 1
+    }
+
+    // Ritual dais.
+    let rx_base: u32 = if title { 150 } else { 118 }
+    ellipse_ring_a(mut fb, 192, 152, 122, 52, C_DEEP, rx_base)
+    ellipse_ring_a(mut fb, 192, 152, 104, 44, C_DARKRED, rx_base)
+    ellipse_ring_a(mut fb, 192, 152, 62, 26, C_DEEP, 105)
+    ellipse_ring_a(mut fb, 192, 152, 32, 14, C_DARKRED, 95)
+    let rk = 0u32
+    while rk < 12 {
+        let a = TAU * rk.to_f32() / 12.0 + 0.26
+        let tx = 192 + (std.f32.cos(a) * 116.0).round().to_i32()
+        let ty = 152 + (std.f32.sin(a) * 49.0).round().to_i32()
+        rect(mut fb, tx - 1, ty - 1, 2, 2, C_DARKRED)
+        if (rk % 3) == 0 { circle_a(mut fb, tx, ty, 3, C_CRIMSON, 55) }
+        rk += 1
+    }
+
+    // Pillars at the arena edge.
+    rect(mut fb, 0, 84, 6, 132, 0x0A0612)
+    rect(mut fb, 4, 84, 2, 132, 0x22112C)
+    rect(mut fb, 0, 80, 9, 5, 0x1C0E27)
+    rect(mut fb, 0, 198, 10, 18, 0x0E0717)
+    rect(mut fb, 378, 84, 6, 132, 0x0A0612)
+    rect(mut fb, 378, 84, 2, 132, 0x22112C)
+    rect(mut fb, 375, 80, 9, 5, 0x1C0E27)
+    rect(mut fb, 374, 198, 10, 18, 0x0E0717)
+
+    // Candles in the bottom corners.
+    draw_candles(mut fb, 21, 205, time, 0.4)
+    draw_candles(mut fb, 363, 205, time, 2.3)
+
+    // Drifting fog near the horizon.
+    let f = 0u32
+    while f < 4 {
+        let speed = 5.0 + f.to_f32() * 2.0
+        let drift = f.to_f32() * 130.0 + time * speed
+        let cyc = (drift / 520.0).floor()
+        let xx = (drift - cyc * 520.0 - 60.0).to_i32()
+        ellipse_a(mut fb, xx, 85 + f.to_i32() * 2, 70, 7, C_FOG, 26)
+        f += 1
+    }
+
+    // Floating embers.
+    let e = 0u32
+    while e < 26 {
+        let bx = 12 + ((e * 79 + 17) % 360)
+        let speed = 7.0 + (e % 5).to_f32() * 3.0
+        let drift = time * speed + e.to_f32() * 29.0
+        let cyc = (drift / 200.0).floor()
+        let yy = 208.0 - (drift - cyc * 200.0)
+        let sway = std.f32.sin(time * 0.9 + e.to_f32() * 1.3) * 10.0
+        let alpha = 70 + ((e * 37) % 90)
+        let col: u32 = if (e % 3) == 0 { C_GOLD } else { C_CRIMSON }
+        let ex = (bx.to_f32() + sway).to_i32()
+        let ey = yy.to_i32()
+        px_a(mut fb, ex, ey, col, alpha)
+        if (e % 5) == 0 { circle_a(mut fb, ex, ey, 2, col, 26) }
+        e += 1
+    }
+
+    if !title {
+        rect_a(mut fb, 0, 0, W, H, C_VOID, 82)
+    }
+}
+
+// ---------------------------------------------------------------- title screen
+
+fn draw_title(mut fb: [u8], s: State) {
+    let time = s.time
+    let pulse = 0.5 + 0.5 * std.f32.sin(time * 3.2)
+
+    // Soft dark fade behind the logo so it reads on any screen.
+    ellipse_a(mut fb, 192, 44, 150, 30, C_VOID, 110)
+
+    // Logo with hard shadow and two-layer extrusion.
+    draw_text_gradient_center(mut fb, "BLOODTIDE", 192, 26, 4, 0x090308, 0x090308, 4, 5)
+    draw_text_gradient_center(mut fb, "BLOODTIDE", 192, 26, 4, 0x420816, 0x24040D, 2, 2)
+    draw_text_gradient_center(mut fb, "BLOODTIDE", 192, 26, 4, 0xFF6B7D, 0xB31131, 0, 0)
+    // Shine line across the top of the letters.
+    rect_a(mut fb, 96, 29, 196, 1, C_IVORY, 60)
+    // Blood drips.
+    rect(mut fb, 95, 55, 2, 4, 0x8F0F2C)
+    rect(mut fb, 95, 59, 2, 1, 0x5A0B1E)
+    rect(mut fb, 191, 55, 2, 6, 0x8F0F2C)
+    rect(mut fb, 191, 61, 2, 1, 0x5A0B1E)
+    rect(mut fb, 263, 55, 2, 3, 0x8F0F2C)
+
+    // Ornament and tagline.
+    rect(mut fb, 104, 66, 76, 1, C_DARKRED)
+    rect(mut fb, 204, 66, 76, 1, C_DARKRED)
+    rect(mut fb, 191, 65, 2, 3, C_CRIMSON)
+    px(mut fb, 184, 66, C_ROSE)
+    px(mut fb, 199, 66, C_ROSE)
+    draw_text_center_shadow(mut fb, "SURVIVE THE CRIMSON TIDE", 192, 72, 1, C_IVORY, C_VOID)
+
+    // Blinking call to action.
+    let pc = mix_color(C_ROSE, C_GOLD_HI, pulse)
+    let prompt = "PRESS ENTER OR TAP TO HUNT"
+    let pw = text_w(prompt, 1)
+    draw_text_center_shadow(mut fb, prompt, 192, 94, 1, pc, C_VOID)
+    let ar_x = 192 - pw / 2 - 12
+    let ar_y = 96 + (pulse * 2.0).round().to_i32()
+    rect(mut fb, ar_x, ar_y, 3, 3, C_GOLD)
+    px(mut fb, ar_x + 1, ar_y - 1, C_GOLD_HI)
+    px(mut fb, ar_x + 1, ar_y + 3, C_GOLD_HI)
+    rect(mut fb, 192 + pw / 2 + 9, ar_y, 3, 3, C_GOLD)
+    px(mut fb, 192 + pw / 2 + 10, ar_y - 1, C_GOLD_HI)
+    px(mut fb, 192 + pw / 2 + 10, ar_y + 3, C_GOLD_HI)
+
+    // Controls panel.
+    rect_a(mut fb, 38, 114, 308, 64, C_VOID, 155)
+    rect_a(mut fb, 38, 114, 308, 1, C_CRIMSON, 150)
+    rect_a(mut fb, 38, 177, 308, 1, C_CRIMSON, 150)
+    rect_a(mut fb, 38, 117, 308, 1, C_DEEP, 120)
+    rect_a(mut fb, 38, 174, 308, 1, C_DEEP, 120)
+    rect(mut fb, 38, 114, 4, 1, C_GOLD)
+    rect(mut fb, 342, 114, 4, 1, C_GOLD)
+    rect(mut fb, 38, 177, 4, 1, C_GOLD)
+    rect(mut fb, 342, 177, 4, 1, C_GOLD)
+    draw_text_center_shadow(mut fb, "MOVE  WASD / ARROWS     DASH  SPACE", 192, 122, 1, C_IVORY, C_VOID)
+    draw_text_center_shadow(mut fb, "BOLTS SEEK THE NEAREST FOE. DASH TO REAP.", 192, 135, 1, C_ROSE, C_VOID)
+    draw_text_center_shadow(mut fb, "SURVIVE 8 TIDES. SLAY THE HOLLOW KING.", 192, 148, 1, C_BONE, C_VOID)
+    draw_text_center_shadow(mut fb, "P / ESC  PAUSE     M  MUTE     F  FULLSCREEN", 192, 161, 1, 0xA98FAF, C_VOID)
+
+    // Best score.
+    let bx = 192 - 32
+    draw_text_shadow(mut fb, "BEST", bx, 184, 1, C_GOLD, C_VOID)
+    draw_num_left(mut fb, s.best_score, bx + 30, 184, 1, C_IVORY, 6)
+    if s.best_score == 0 {
+        draw_text_center_shadow(mut fb, "NO SOULS CLAIMED YET", 192, 194, 1, 0x9B7FA4, C_VOID)
+    }
+
+    // Footer.
+    draw_text_center_shadow(mut fb, "A GAME WRITTEN IN BLOOD", 192, 203, 1, 0x9B7FA4, C_VOID)
+    rect(mut fb, 62, 206, 14, 1, C_DARKRED)
+    rect(mut fb, 308, 206, 14, 1, C_DARKRED)
+    px(mut fb, 60, 206, C_CRIMSON)
+    px(mut fb, 324, 206, C_CRIMSON)
+}
+
+// ---------------------------------------------------------------- world objects
+
+fn draw_pickup(mut fb: [u8], p: Pickup, time: f32, ox: i32, oy: i32) {
+    let cx = p.x.round().to_i32() + ox
+    let blink = p.life < 1.6 && (((p.life * 10.0).to_i32() % 2) == 0)
+    if p.kind == 0 {
+        let bob = (std.f32.sin(p.anim * 5.0) * 1.5).round().to_i32()
+        let cy = p.y.round().to_i32() + oy + bob
+        if blink {
+            circle_a(mut fb, cx, cy, 3, C_CRIMSON, 70)
+            px(mut fb, cx, cy, C_ROSE)
+        } else {
+            circle_a(mut fb, cx, cy, 8, C_CRIMSON, 26)
+            circle_a(mut fb, cx, cy, 5, C_CRIMSON, 65)
+            circle(mut fb, cx, cy, 2, C_RED)
+            px(mut fb, cx - 1, cy, C_ROSE)
+            px(mut fb, cx, cy, C_ROSE)
+            px(mut fb, cx, cy - 1, C_IVORY)
+        }
+    } else {
+        let bob = (std.f32.sin(p.anim * 4.0) * 1.6).round().to_i32()
+        let cy = p.y.round().to_i32() + oy + bob
+        let pulse = 0.5 + 0.5 * std.f32.sin(time * 5.5 + p.anim)
+        circle_a(mut fb, cx, cy, 10 + (pulse * 2.0).to_i32(), C_ROSE, 34)
+        ring_a(mut fb, cx, cy, 8 + (pulse * 2.0).to_i32(), C_ROSE, 70)
+        if blink {
+            px(mut fb, cx, cy, C_ROSE)
+        } else {
+            heart_icon(mut fb, cx - 3, cy - 3, C_CRIMSON, C_IVORY)
+            px(mut fb, cx - 1, cy - 2, C_WHITE)
+        }
+    }
+}
+
+fn draw_player(mut fb: [u8], s: State, ox: i32, oy: i32) {
+    if s.mode == MODE_OVER { return }
+    let cx = s.px.round().to_i32() + ox
+    let bob = (std.f32.sin(s.time * 5.0) * 1.0).round().to_i32()
+    let cy = s.py.round().to_i32() + oy + bob
+    shadow(mut fb, s.px.round().to_i32() + ox, s.py.round().to_i32() + oy + 7, 7, 3, 100)
+
+    // Frenzy aura.
+    if s.frenzy_t > 0.0 {
+        let p = 0.5 + 0.5 * std.f32.sin(s.time * 9.0)
+        circle_a(mut fb, cx, cy + 1, 15 + (p * 3.0).to_i32(), C_GOLD, 25)
+        ring_a(mut fb, cx, cy + 1, 11 + (p * 3.0).to_i32(), C_GOLD_HI, (65.0 + p * 50.0).to_u32())
+    }
+
+    // Dash afterimages.
+    if s.dash_t > 0.0 {
+        let k = 1u32
+        while k < 4 {
+            let gx = cx - (s.dash_dx * k.to_f32() * 7.5).round().to_i32()
+            let gy = cy - (s.dash_dy * k.to_f32() * 7.5).round().to_i32()
+            draw_player_sprite(mut fb, gx, gy, 1, 112 - k * 28)
+            k += 1
+        }
+    }
+
+    // Blink softly while invulnerable.
+    let mode: u8 = if s.invuln > 0.0 && s.dash_t <= 0.0 && (((s.frame / 3) % 2) == 0) { 2 } else { 0 }
+    draw_player_sprite(mut fb, cx, cy, mode, 255)
+}
+
+fn draw_orbit(mut fb: [u8], s: State, ox: i32, oy: i32) {
+    let n = s.boon_orbit.to_u64()
+    if n == 0 { return }
+    let radius = ORBIT_RADIUS + (if s.frenzy_t > 0.0 { 3.5 } else { 0.0 })
+    let k = 0u64
+    while k < n {
+        let a = s.orbit_angle + TAU * k.to_f32() / n.to_f32()
+        let bx = s.px.round().to_i32() + ox + (std.f32.cos(a) * radius).round().to_i32()
+        let by = s.py.round().to_i32() + oy + (std.f32.sin(a) * radius).round().to_i32()
+        circle_a(mut fb, bx, by, 8, C_CRIMSON, 38)
+        let j = 0u32
+        while j < 5 {
+            let aj = a - j.to_f32() * 0.15
+            let tx = s.px.round().to_i32() + ox + (std.f32.cos(aj) * radius).round().to_i32()
+            let ty = s.py.round().to_i32() + oy + (std.f32.sin(aj) * radius).round().to_i32()
+            let c: u32 = if j == 0 { C_IVORY } else if j == 1 { C_ROSE } else if j == 2 { C_CRIMSON } else if j == 3 { C_RED } else { C_DARKRED }
+            let rr: i32 = if j == 0 { 3 } else if j < 3 { 2 } else { 1 }
+            circle(mut fb, tx, ty, rr, c)
+            j += 1
+        }
+        k += 1
+    }
+}
+
+fn draw_bullet(mut fb: [u8], b: Bullet, time: f32, ox: i32, oy: i32) {
+    let cx = b.x.round().to_i32() + ox
+    let cy = b.y.round().to_i32() + oy
+    if b.kind == 0 {
+        let tx = cx - (b.vx * 0.045).round().to_i32()
+        let ty = cy - (b.vy * 0.045).round().to_i32()
+        line_a(mut fb, tx, ty, cx, cy, C_CRIMSON, 185)
+        circle_a(mut fb, cx, cy, 4, C_ROSE, 80)
+        circle(mut fb, cx, cy, 2, C_ROSE)
+        rect(mut fb, cx - 1, cy - 1, 2, 2, C_IVORY)
+    } else {
+        let p = 0.5 + 0.5 * std.f32.sin(time * 9.0 + b.x * 0.13)
+        let outer: u32 = if b.tint == 1 { C_CRIMSON } else { C_VIOLET }
+        let inner: u32 = if b.tint == 1 { C_ROSE } else { C_MAGENTA }
+        circle_a(mut fb, cx, cy, 7, inner, (35.0 + p * 30.0).to_u32())
+        circle(mut fb, cx, cy, 4, outer)
+        circle(mut fb, cx, cy, 3, inner)
+        circle(mut fb, cx - 1, cy - 1, 1, C_PINK)
+        px(mut fb, cx, cy, C_WHITE)
+    }
+}
+
+fn draw_particle(mut fb: [u8], p: Particle, ox: i32, oy: i32) {
+    let t = std.f32.clamp(p.life / p.max_life, 0.0, 1.0)
+    let cx = p.x.round().to_i32() + ox
+    let cy = p.y.round().to_i32() + oy
+    if p.kind == 1 {
+        let r = (p.size + (p.size2 - p.size) * (1.0 - t)).round().to_i32()
+        ring_a(mut fb, cx, cy, r, p.color, (t * 225.0).to_u32())
+        if p.size2 >= 40.0 { ring_a(mut fb, cx, cy, r - 2, p.color, (t * 110.0).to_u32()) }
+    } else if p.kind == 2 {
+        let a = (std.f32.min(1.0, t * 1.4) * 220.0).to_u32()
+        px_a(mut fb, cx, cy, p.color, a)
+        if p.size >= 2.0 {
+            px_a(mut fb, cx + 1, cy, p.color, a / 2)
+            px_a(mut fb, cx, cy + 1, p.color, a / 2)
+        }
+    } else {
+        let a = (std.f32.min(1.0, t * 1.3) * 255.0).to_u32()
+        if p.size >= 2.0 {
+            px_a(mut fb, cx, cy, p.color, a)
+            px_a(mut fb, cx - 1, cy, p.color, a * 3 / 4)
+            px_a(mut fb, cx + 1, cy, p.color, a * 3 / 4)
+            px_a(mut fb, cx, cy - 1, p.color, a * 3 / 4)
+            px_a(mut fb, cx, cy + 1, p.color, a * 3 / 4)
+            px_a(mut fb, cx, cy, C_IVORY, a / 2)
+        } else {
+            px_a(mut fb, cx, cy, p.color, a)
+        }
+    }
+}
+
+fn num_digits(v: u32) -> i32 {
+    let n = v
+    let c = 1
+    while n >= 10 {
+        n /= 10
+        c += 1
+    }
+    c
+}
+
+fn text_center_shadow_a(mut fb: [u8], s: str, cx: i32, y: i32, scale: i32, c: u32, shadow_c: u32, a: u32) {
+    let x = cx - text_w(s, scale) / 2
+    draw_text_a(mut fb, s, x + scale, y + scale, scale, shadow_c, a)
+    draw_text_a(mut fb, s, x, y, scale, c, a)
+}
+
+fn draw_floater(mut fb: [u8], f: Floater, ox: i32, oy: i32) {
+    let t = std.f32.clamp(f.life / f.max_life, 0.0, 1.0)
+    let a = (std.f32.clamp(t * 2.2, 0.0, 1.0) * 255.0).to_u32()
+    let cx = f.x.round().to_i32() + ox
+    let cy = f.y.round().to_i32() + oy
+    if f.kind == 0 {
+        let w = (1 + num_digits(f.value)) * 6 - 1
+        let x0 = cx - w / 2
+        let col: u32 = if f.value >= 50 { C_GOLD_HI } else { C_IVORY }
+        draw_char_a(mut fb, '+', x0 + 1, cy + 1, 1, C_VOID, a)
+        draw_num_a_right(mut fb, f.value, x0 + w + 1, cy + 1, 1, C_VOID, 1, a)
+        draw_char_a(mut fb, '+', x0, cy, 1, C_GOLD, a)
+        draw_num_a_right(mut fb, f.value, x0 + w, cy, 1, col, 1, a)
+    } else if f.kind == 1 {
+        text_center_shadow_a(mut fb, "HEAL", cx, cy, 1, C_ROSE, C_VOID, a)
+    } else {
+        text_center_shadow_a(mut fb, "FRENZY!", cx, cy, 2, C_GOLD_HI, C_VOID, a)
+    }
+}
+
+fn draw_world(mut fb: [u8], s: State, ox: i32, oy: i32) {
+    let time = s.time
+    // Pickups.
+    let i = 0u64
+    while i < MAX_PICKUPS {
+        if s.pickups[i].active { draw_pickup(mut fb, s.pickups[i], time, ox, oy) }
+        i += 1
+    }
+    // Enemies, except the boss.
+    i = 0
+    while i < MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind != E_BOSS {
+            draw_enemy(mut fb, s.enemies[i], time, ox, oy)
+        }
+        i += 1
+    }
+    // Boss on top of the mobs.
+    i = 0
+    while i < MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind == E_BOSS {
+            draw_boss(mut fb, s.enemies[i], time, ox, oy)
+        }
+        i += 1
+    }
+    // Player and orbit blades.
+    draw_player(mut fb, s, ox, oy)
+    draw_orbit(mut fb, s, ox, oy)
+    // Bullets.
+    i = 0
+    while i < MAX_BULLETS {
+        if s.bullets[i].active { draw_bullet(mut fb, s.bullets[i], time, ox, oy) }
+        i += 1
+    }
+    // Particles.
+    i = 0
+    while i < MAX_PARTICLES {
+        if s.particles[i].active { draw_particle(mut fb, s.particles[i], ox, oy) }
+        i += 1
+    }
+    // Score pops and labels.
+    i = 0
+    while i < MAX_FLOATERS {
+        if s.floaters[i].active { draw_floater(mut fb, s.floaters[i], ox, oy) }
+        i += 1
+    }
+}
+
+// ---------------------------------------------------------------- HUD
+
+fn boss_active_index(s: State) -> u64 {
+    let i = 0u64
+    while i < MAX_ENEMIES {
+        if s.enemies[i].active && s.enemies[i].kind == E_BOSS { return i }
+        i += 1
+    }
+    MAX_ENEMIES
+}
+
+fn draw_hud(mut fb: [u8], s: State) {
+    rect_a(mut fb, 0, 0, W, 27, C_VOID, 216)
+    rect_a(mut fb, 0, 27, W, 1, C_DARKRED, 170)
+
+    // Hearts.
+    let i = 0
+    while i < s.max_hp {
+        let hx = 10 + i * 10
+        let hy = 5
+        if i < s.hp {
+            if s.hp == 1 {
+                let p = 0.5 + 0.5 * std.f32.sin(s.time * 8.0)
+                circle_a(mut fb, hx + 3, hy + 3, 6 + (p * 2.0).to_i32(), C_CRIMSON, (40.0 + p * 40.0).to_u32())
+            }
+            heart_icon(mut fb, hx, hy, C_CRIMSON, C_ROSE)
+        } else {
+            heart_icon(mut fb, hx, hy, 0x3A1A2C, 0x4A2438)
+        }
+        i += 1
+    }
+
+    // Dash cooldown.
+    draw_text(mut fb, "DASH", 10, 16, 1, 0x9B7FA4)
+    let bar_x = 39
+    let bar_y = 17
+    let bar_w = 28
+    let bar_h = 4
+    rect(mut fb, bar_x - 1, bar_y - 1, bar_w + 2, bar_h + 2, 0x2A1735)
+    let cd_max = DASH_CD * (1.0 - 0.2 * s.boon_shadow.to_f32()) * (if s.frenzy_t > 0.0 { 0.78 } else { 1.0 })
+    let fill = std.f32.clamp(1.0 - s.dash_cd / cd_max, 0.0, 1.0)
+    let fw = (fill * bar_w.to_f32()).round().to_i32()
+    if fw > 0 {
+        let fc: u32 = if fill >= 0.999 { mix_color(C_CYAN, C_WHITE, 0.5 + 0.5 * std.f32.sin(s.time * 7.0)) } else { C_ROSE }
+        rect(mut fb, bar_x, bar_y, fw, bar_h, fc)
+        rect(mut fb, bar_x, bar_y, fw, 1, mix_color(fc, C_WHITE, 0.35))
+    }
+
+    // Center: boss bar or tide timer.
+    let boss = boss_active_index(s)
+    if boss < MAX_ENEMIES {
+        let b = s.enemies[boss]
+        let enr = b.phase == 1
+        draw_text_center_shadow(mut fb, "THE HOLLOW KING", 192, 3, 1, if enr { C_GOLD_HI } else { C_ROSE }, C_VOID)
+        rect(mut fb, 135, 12, 114, 10, 0x160713)
+        rect(mut fb, 136, 13, 112, 8, 0x3A1020)
+        let frac = std.f32.clamp(b.hp.to_f32() / BOSS_HP.to_f32(), 0.0, 1.0)
+        let bw = (frac * 110.0).round().to_i32()
+        if bw > 0 {
+            let fc: u32 = if enr { mix_color(C_CRIMSON, C_GOLD_HI, 0.45 + 0.35 * std.f32.sin(s.time * 6.0)) } else { C_CRIMSON }
+            rect(mut fb, 137, 14, bw, 6, fc)
+            rect(mut fb, 137, 14, bw, 2, if enr { C_GOLD_HI } else { C_ROSE })
+        }
+        rect(mut fb, 133, 12, 2, 10, C_GOLD)
+        rect(mut fb, 249, 12, 2, 10, C_GOLD)
+    } else {
+        draw_text(mut fb, "TIDE", 169, 3, 1, C_ROSE)
+        draw_num_left(mut fb, s.tide, 198, 3, 1, C_IVORY, 1)
+        draw_text(mut fb, "/8", 205, 3, 1, 0xB89AA8)
+        rect(mut fb, 155, 12, 74, 6, 0x2A1735)
+        rect(mut fb, 156, 13, 72, 4, 0x1B0D24)
+        let frac = if s.tide_len > 0.0 { std.f32.clamp(s.tide_t / s.tide_len, 0.0, 1.0) } else { 0.0 }
+        let bw = (frac * 72.0).round().to_i32()
+        if bw > 0 {
+            rect(mut fb, 156, 13, bw, 4, C_CRIMSON)
+            rect(mut fb, 156, 13, bw, 1, C_ROSE)
+        }
+        let pk = 0u32
+        while pk < 8 {
+            let pc: u32 = if pk + 1 < s.tide { C_ROSE } else if pk + 1 == s.tide { C_GOLD } else { 0x3A2342 }
+            rect(mut fb, 162 + pk.to_i32() * 8, 20, 5, 2, pc)
+            pk += 1
+        }
+    }
+
+    // Score, combo or best.
+    draw_text(mut fb, "SCORE", 304, 4, 1, 0xE06A7D)
+    draw_num_right(mut fb, s.score, 374, 4, 1, C_IVORY, 6)
+    if s.combo > 0 {
+        let mult = combo_mult(s)
+        draw_char_a(mut fb, 'X', 364, 14, 1, C_GOLD, 255)
+        draw_char_a(mut fb, '0' + mult.to_u8(), 370, 14, 1, C_GOLD_HI, 255)
+        rect(mut fb, 342, 23, 32, 2, 0x2A1735)
+        let cw = (std.f32.clamp(s.combo_t / COMBO_WINDOW, 0.0, 1.0) * 32.0).round().to_i32()
+        if cw > 0 { rect(mut fb, 342, 23, cw, 2, C_GOLD) }
+    } else {
+        draw_text(mut fb, "BEST", 310, 15, 1, 0xB89AA8)
+        draw_num_right(mut fb, s.best_score, 374, 15, 1, 0xB89AA8, 6)
+    }
+
+    // Rage or frenzy meter, full width along the bottom of the HUD.
+    rect(mut fb, 0, 25, W, 2, 0x2A1735)
+    if s.frenzy_t > 0.0 {
+        let frac = std.f32.clamp(s.frenzy_t / FRENZY_TIME, 0.0, 1.0)
+        let fw = (frac * W.to_f32()).round().to_i32()
+        let fc = mix_color(C_GOLD_HI, C_WHITE, 0.5 + 0.5 * std.f32.sin(s.time * 10.0))
+        if fw > 0 { rect(mut fb, 0, 25, fw, 2, fc) }
+    } else {
+        let frac = std.f32.clamp(s.rage / RAGE_MAX, 0.0, 1.0)
+        let fw = (frac * W.to_f32()).round().to_i32()
+        if fw > 0 {
+            let fc: u32 = if frac > 0.8 { mix_color(C_GOLD, C_CRIMSON, 0.5) } else { C_CRIMSON }
+            rect(mut fb, 0, 25, fw, 2, fc)
+            rect(mut fb, fw - 1, 25, 1, 2, C_IVORY)
+        }
+    }
+}
+
+// ---------------------------------------------------------------- banners and flashes
+
+fn draw_banner(mut fb: [u8], s: State) {
+    if s.banner_t <= 0.0 || s.banner_kind == 0 || s.mode != MODE_PLAY { return }
+    let total: f32 = if s.banner_kind == 2 { 2.5 } else if s.banner_kind == 3 { FRENZY_BANNER_TIME } else { 1.9 }
+    let t = s.banner_t
+    let a_in = std.f32.clamp((total - t) * 6.0, 0.0, 1.0)
+    let a_out = std.f32.clamp(t * 3.5, 0.0, 1.0)
+    let af = std.f32.min(a_in, a_out)
+    let a = (af * 255.0).to_u32()
+    if a == 0 { return }
+
+    if s.banner_kind == 3 {
+        let p = 0.5 + 0.5 * std.f32.sin(s.time * 14.0)
+        let c = mix_color(C_GOLD, C_GOLD_HI, p)
+        text_center_shadow_a(mut fb, "FRENZY!", 192, 64, 2, c, C_VOID, a)
+        return
+    }
+
+    rect_a(mut fb, 0, 84, W, 40, C_VOID, (af * 150.0).to_u32())
+    rect_a(mut fb, 0, 84, W, 1, C_CRIMSON, (af * 190.0).to_u32())
+    rect_a(mut fb, 0, 123, W, 1, C_CRIMSON, (af * 190.0).to_u32())
+
+    if s.banner_kind == 1 {
+        draw_text_a(mut fb, "TIDE", 154, 94, 2, C_VOID, a)
+        draw_text_a(mut fb, "TIDE", 152, 92, 2, C_GOLD, a)
+        draw_num_a_right(mut fb, s.tide, 234, 94, 2, C_VOID, 2, a)
+        draw_num_a_right(mut fb, s.tide, 232, 92, 2, C_ROSE, 2, a)
+        text_center_shadow_a(mut fb, "THE TIDE RISES", 192, 112, 1, C_IVORY, C_VOID, a)
+    } else {
+        text_center_shadow_a(mut fb, "THE HOLLOW KING", 192, 91, 2, C_GOLD_HI, C_VOID, a)
+        text_center_shadow_a(mut fb, "THE TIDE'S HEART BEATS BELOW", 192, 112, 1, C_ROSE, C_VOID, a)
+    }
+}
+
+fn draw_screen_fx(mut fb: [u8], s: State) {
+    if s.hurt_flash > 0.0 {
+        let a = std.f32.clamp(s.hurt_flash, 0.0, 1.0)
+        rect_a(mut fb, 0, 0, W, 14, C_CRIMSON, (a * 120.0).to_u32())
+        rect_a(mut fb, 0, H - 14, W, 14, C_CRIMSON, (a * 120.0).to_u32())
+        rect_a(mut fb, 0, 0, 14, H, C_CRIMSON, (a * 95.0).to_u32())
+        rect_a(mut fb, W - 14, 0, 14, H, C_CRIMSON, (a * 95.0).to_u32())
+        rect_a(mut fb, 0, 0, W, H, C_CRIMSON, (a * 24.0).to_u32())
+    }
+    if s.flash > 0.0 {
+        let a = std.f32.clamp(s.flash, 0.0, 1.0) * 170.0
+        rect_a(mut fb, 0, 0, W, H, C_IVORY, a.to_u32())
+    }
+}
+
+// ---------------------------------------------------------------- boon overlay
+
+fn tri_up(mut fb: [u8], cx: i32, base_y: i32, size: i32, c: u32) {
+    let r = 0
+    while r < size {
+        let half = r
+        rect(mut fb, cx - half, base_y - (size - 1 - r), half * 2 + 1, 1, c)
+        r += 1
+    }
+}
+
+fn tri_down(mut fb: [u8], cx: i32, top_y: i32, size: i32, c: u32) {
+    let r = 0
+    while r < size {
+        let half = size - 1 - r
+        rect(mut fb, cx - half, top_y + r, half * 2 + 1, 1, c)
+        r += 1
+    }
+}
+
+fn tri_right(mut fb: [u8], tip_x: i32, cy: i32, size: i32, c: u32) {
+    let r = 0
+    while r < size {
+        rect(mut fb, tip_x - r, cy - r, 1, r * 2 + 1, c)
+        r += 1
+    }
+}
+
+fn boon_desc1(id: u8) -> str {
+    match id {
+        BOON_TWIN => "+1 BOLT PER VOLLEY"
+        BOON_QUICK => "ATTACK DELAY -16%"
+        BOON_ORBIT => "A BLADE ORBITS"
+        BOON_HEART => "+1 MAX HEART"
+        BOON_SHADOW => "DASH COOLDOWN -20%"
+        BOON_PACT => "+25% RAGE GAIN"
+        _ => ""
+    }
+}
+
+fn boon_desc2(id: u8) -> str {
+    match id {
+        BOON_TWIN => "FIRE A WIDER FAN"
+        BOON_QUICK => "STRIKE FASTER"
+        BOON_ORBIT => "CUTS NEARBY FOES"
+        BOON_HEART => "HEALS 1 HEART NOW"
+        BOON_SHADOW => "LONGER I-FRAMES"
+        BOON_PACT => "+8% MOVE SPEED"
+        _ => ""
+    }
+}
+
+fn draw_boon_icon(mut fb: [u8], id: u8, cx: i32, cy: i32, active: bool) {
+    let c1: u32 = if active { C_GOLD_HI } else { C_ROSE }
+    let c2: u32 = if active { C_IVORY } else { C_CRIMSON }
+    if id == BOON_TWIN {
+        // Two shard bolts.
+        let k: i32 = 0
+        while k < 2 {
+            let bx = cx - 6 + k * 12
+            line(mut fb, bx - 2, cy + 8, bx, cy - 4, c2)
+            line(mut fb, bx - 1, cy + 8, bx + 1, cy - 4, c2)
+            line(mut fb, bx - 3, cy + 7, bx - 1, cy - 3, C_RED)
+            px(mut fb, bx, cy - 9, c1)
+            px(mut fb, bx - 1, cy - 7, c1)
+            px(mut fb, bx + 1, cy - 7, c1)
+            px(mut fb, bx, cy - 6, c1)
+            px(mut fb, bx - 2, cy - 5, C_ROSE)
+            px(mut fb, bx + 2, cy - 5, C_ROSE)
+            px(mut fb, bx, cy - 8, C_WHITE)
+            k += 1
+        }
+    } else if id == BOON_QUICK {
+        line_a(mut fb, cx - 11, cy - 10, cx - 11, cy + 10, C_DEEP, 140)
+        line(mut fb, cx - 9, cy - 8, cx - 2, cy, c2)
+        line(mut fb, cx - 8, cy - 8, cx - 1, cy, c2)
+        line(mut fb, cx - 2, cy, cx - 9, cy + 8, c2)
+        line(mut fb, cx - 1, cy, cx - 8, cy + 8, c2)
+        line(mut fb, cx - 3, cy - 8, cx + 4, cy, c2)
+        line(mut fb, cx - 2, cy - 8, cx + 5, cy, c2)
+        line(mut fb, cx + 4, cy, cx - 3, cy + 8, c2)
+        line(mut fb, cx + 5, cy, cx - 2, cy + 8, c2)
+        line(mut fb, cx + 3, cy - 10, cx + 10, cy - 10, c1)
+        line(mut fb, cx + 5, cy + 10, cx + 10, cy + 10, c1)
+        px(mut fb, cx - 2, cy, c1)
+        px(mut fb, cx + 4, cy, c1)
+    } else if id == BOON_ORBIT {
+        ring_a(mut fb, cx, cy, 12, c2, 230)
+        ring_a(mut fb, cx, cy, 11, c2, 170)
+        circle(mut fb, cx, cy, 4, c2)
+        circle(mut fb, cx - 1, cy - 1, 2, c1)
+        px(mut fb, cx - 1, cy - 1, C_WHITE)
+        // Blades on the ring.
+        circle_a(mut fb, cx + 8, cy - 7, 5, C_CRIMSON, 70)
+        circle(mut fb, cx + 8, cy - 7, 3, c1)
+        px(mut fb, cx + 8, cy - 8, C_WHITE)
+        circle_a(mut fb, cx - 9, cy + 6, 4, C_CRIMSON, 60)
+        circle(mut fb, cx - 9, cy + 6, 2, c1)
+    } else if id == BOON_HEART {
+        circle_a(mut fb, cx, cy, 13, C_CRIMSON, 42)
+        ring_a(mut fb, cx, cy, 13, C_ROSE, 80)
+        let rows: [str; 8] = [
+            ".HM...MM.",
+            "HMMM.MMMM",
+            "MMMMMMMMM",
+            "MMMMMMMMM",
+            ".MMMMMMM.",
+            "..MMMMM..",
+            "...MMM...",
+            "....M....",
+        ]
+        let r = 0u64
+        while r < 8 {
+            let line_txt = rows[r]
+            let col = 0u64
+            while col < 9 {
+                let ch = line_txt.byte(col)
+                if ch != '.' {
+                    let cc: u32 = if ch == 'H' { c1 } else { c2 }
+                    px(mut fb, cx - 4 + col.to_i32(), cy - 4 + r.to_i32(), cc)
+                }
+                col += 1
+            }
+            r += 1
+        }
+        px(mut fb, cx - 2, cy - 2, C_WHITE)
+    } else if id == BOON_SHADOW {
+        line(mut fb, cx - 11, cy - 7, cx - 1, cy - 7, c2)
+        line(mut fb, cx - 12, cy - 6, cx - 2, cy - 6, C_RED)
+        line(mut fb, cx - 9, cy, cx + 2, cy, c2)
+        line(mut fb, cx - 10, cy + 1, cx + 1, cy + 1, C_RED)
+        line(mut fb, cx - 11, cy + 7, cx - 1, cy + 7, c2)
+        line(mut fb, cx - 12, cy + 8, cx - 2, cy + 8, C_RED)
+        tri_right(mut fb, cx + 4, cy - 6, 4, c1)
+        tri_right(mut fb, cx + 9, cy, 5, c1)
+        tri_right(mut fb, cx + 4, cy + 7, 4, c1)
+        px(mut fb, cx + 9, cy, C_WHITE)
+    } else {
+        // Blood pact: a crimson droplet with shine.
+        circle_a(mut fb, cx, cy, 13, C_CRIMSON, 36)
+        let k: i32 = 0
+        while k < 7 {
+            let ww: i32 = if k < 2 { 1 } else if k < 3 { 3 } else if k < 5 { 5 } else if k < 6 { 7 } else { 5 }
+            rect(mut fb, cx - ww / 2, cy - 10 + k, ww, 1, c2)
+            k += 1
+        }
+        circle(mut fb, cx, cy + 2, 5, c2)
+        px(mut fb, cx - 2, cy + 0, c1)
+        px(mut fb, cx - 3, cy + 1, c1)
+        px(mut fb, cx - 2, cy + 1, C_WHITE)
+        // Small satellite drops.
+        circle(mut fb, cx - 10, cy + 5, 2, c1)
+        px(mut fb, cx - 10, cy + 1, c1)
+        px(mut fb, cx - 10, cy + 2, c1)
+        circle(mut fb, cx + 10, cy - 5, 2, c1)
+        px(mut fb, cx + 10, cy - 9, c1)
+        px(mut fb, cx + 10, cy - 8, c1)
+    }
+}
+
+fn draw_boon_overlay(mut fb: [u8], s: State) {
+    rect_a(mut fb, 0, 0, W, H, C_VOID, 168)
+    let hs = 2
+    let hx = 192 - text_w("CHOOSE A BOON", hs) / 2
+    draw_text_gradient(mut fb, "CHOOSE A BOON", hx + 2, 13, hs, C_VOID, C_VOID, 0, 0)
+    draw_text_gradient(mut fb, "CHOOSE A BOON", hx, 11, hs, C_GOLD_HI, C_CRIMSON, 0, 0)
+    draw_text_center_shadow(mut fb, "THE TIDE RECEDES. TAKE ITS GIFT.", 192, 34, 1, C_BONE, C_VOID)
+    rect(mut fb, 86, 43, 74, 1, C_DARKRED)
+    rect(mut fb, 224, 43, 74, 1, C_DARKRED)
+    px(mut fb, 166, 43, C_CRIMSON)
+    px(mut fb, 217, 43, C_CRIMSON)
+
+    let k = 0u32
+    while k < 3 {
+        let id = s.boon_choices[k]
+        let x = 12 + k.to_i32() * 124
+        let sel = s.boon_sel == k
+        let y = 54 - (if sel { 4 } else { 0 })
+        if sel {
+            let p = 0.5 + 0.5 * std.f32.sin(s.time * 6.0)
+            rect_a(mut fb, x - 2, y - 2, 116, 112, C_CRIMSON, (60.0 + p * 40.0).to_u32())
+        }
+        rect_a(mut fb, x, y, 112, 108, 0x140A1F, 242)
+        rect_a(mut fb, x, y, 112, 26, if sel { 0x3A1224 } else { 0x20102B }, 170)
+        let bc: u32 = if sel { C_GOLD_HI } else { C_DARKRED }
+        rect(mut fb, x, y, 112, 1, bc)
+        rect(mut fb, x, y + 107, 112, 1, bc)
+        rect(mut fb, x, y, 1, 108, bc)
+        rect(mut fb, x + 111, y, 1, 108, bc)
+        if sel {
+            rect(mut fb, x, y, 5, 2, C_GOLD_HI)
+            rect(mut fb, x + 107, y, 5, 2, C_GOLD_HI)
+            rect(mut fb, x, y + 106, 5, 2, C_GOLD_HI)
+            rect(mut fb, x + 107, y + 106, 5, 2, C_GOLD_HI)
+        }
+        // Key badge.
+        rect(mut fb, x + 6, y + 6, 12, 12, if sel { C_GOLD } else { 0x2E1B3A })
+        draw_char_a(mut fb, '1' + k.to_u8(), x + 9, y + 8, 1, if sel { C_VOID } else { C_BONE }, 255)
+        // Level pips.
+        let mx = boon_max(id).to_i32()
+        let lvl = boon_level(s, id).to_i32()
+        let pi = 0
+        while pi < mx {
+            let px0 = x + 100 - (mx - pi) * 6
+            let pc: u32 = if pi < lvl { C_GOLD_HI } else { 0x3A2342 }
+            rect(mut fb, px0, y + 10, 4, 4, pc)
+            pi += 1
+        }
+        // Icon, title and copy.
+        draw_boon_icon(mut fb, id, x + 56, y + 36, sel)
+        draw_text_center(mut fb, boon_title(id), x + 56, y + 52, 1, if sel { C_GOLD_HI } else { C_IVORY })
+        draw_text_center(mut fb, boon_desc1(id), x + 56, y + 68, 1, C_BONE)
+        draw_text_center(mut fb, boon_desc2(id), x + 56, y + 81, 1, 0xB89AA8)
+        draw_text_center(mut fb, if lvl == 0 { "NEW BOON" } else { "UPGRADE" }, x + 56, y + 95, 1, if sel { C_ROSE } else { 0x8F6B84 })
+        k += 1
+    }
+
+    // Pulsing arrows around the selected card.
+    let sel_x = 12 + s.boon_sel.to_i32() * 124 + 56
+    let p2 = 0.5 + 0.5 * std.f32.sin(s.time * 7.0)
+    let ac = mix_color(C_GOLD, C_GOLD_HI, p2)
+    tri_up(mut fb, sel_x, 46 - (p2 * 2.0).round().to_i32(), 4, ac)
+    tri_down(mut fb, sel_x, 162 + (p2 * 2.0).round().to_i32(), 4, ac)
+
+    draw_text_center_shadow(mut fb, "ARROWS  CHOOSE    1 2 3  OR  ENTER  CLAIM", 192, 178, 1, C_IVORY, C_VOID)
+    draw_text_center_shadow(mut fb, "EVERY BOON SHAPES THE HUNT", 192, 196, 1, 0x9B7FA4, C_VOID)
+}
+
+// ---------------------------------------------------------------- pause and results
+
+fn draw_pause_overlay(mut fb: [u8], s: State) {
+    rect_a(mut fb, 0, 0, W, H, C_VOID, 168)
+    let x = 72
+    let y = 44
+    let w = 240
+    let h = 130
+    rect_a(mut fb, x, y, w, h, 0x11081B, 235)
+    rect(mut fb, x, y, w, 2, C_GOLD)
+    rect(mut fb, x, y + h - 1, w, 1, C_DARKRED)
+    rect(mut fb, x, y, 1, h, C_DARKRED)
+    rect(mut fb, x + w - 1, y, 1, h, C_DARKRED)
+    rect(mut fb, x, y, 4, 2, C_GOLD_HI)
+    rect(mut fb, x + w - 4, y, 4, 2, C_GOLD_HI)
+
+    let px0 = 192 - text_w("PAUSED", 3) / 2
+    draw_text_gradient(mut fb, "PAUSED", px0 + 2, 56, 3, C_VOID, C_VOID, 0, 0)
+    draw_text_gradient(mut fb, "PAUSED", px0, 54, 3, C_GOLD_HI, C_RED, 0, 0)
+    draw_text_center_shadow(mut fb, "PRESS P OR ESC TO RESUME", 192, 84, 1, C_IVORY, C_VOID)
+
+    rect(mut fb, 104, 97, 58, 1, C_DARKRED)
+    rect(mut fb, 222, 97, 58, 1, C_DARKRED)
+    rect(mut fb, 190, 96, 4, 3, C_CRIMSON)
+
+    draw_text_center_shadow(mut fb, "MOVE  WASD / ARROWS     DASH  SPACE", 192, 108, 1, C_BONE, C_VOID)
+    draw_text_center_shadow(mut fb, "BOLTS SEEK THE NEAREST FOE", 192, 121, 1, C_BONE, C_VOID)
+    draw_text_center_shadow(mut fb, "DASH THROUGH FOES TO REAP THEM", 192, 134, 1, C_ROSE, C_VOID)
+    draw_text_center_shadow(mut fb, "M  MUTE     F  FULLSCREEN", 192, 153, 1, 0xA98FAF, C_VOID)
+}
+
+fn count_digits(value: u32, min_digits: u64) -> u64 {
+    let n = value
+    let c = 1u64
+    while n >= 10 {
+        n /= 10
+        c += 1
+    }
+    if c < min_digits { min_digits } else { c }
+}
+
+fn draw_num_center_a(mut fb: [u8], value: u32, cx: i32, y: i32, scale: i32, c: u32, min_digits: u64, a: u32) {
+    let count = count_digits(value, min_digits)
+    let w = count.to_i32() * 6 * scale - scale
+    let right_x = cx + w / 2
+    draw_num_a_right(mut fb, value, right_x, y, scale, c, min_digits, a)
+}
+
+fn draw_clock_right(mut fb: [u8], seconds: u32, right_x: i32, y: i32, c: u32) {
+    let mins = seconds / 60
+    let secs = seconds % 60
+    let w = 5 * 6 - 1
+    let x = right_x - w + 1
+    draw_num_left(mut fb, mins, x, y, 1, c, 1)
+    draw_text(mut fb, ":", x + 12, y, 1, c)
+    draw_num_left(mut fb, secs, x + 18, y, 1, c, 2)
+}
+
+fn draw_result_overlay(mut fb: [u8], s: State) {
+    let win = s.mode == MODE_WIN
+    let fade = std.f32.clamp(s.mode_t / 0.45, 0.0, 1.0)
+    let base_a: f32 = if win { 176.0 } else { 198.0 }
+    rect_a(mut fb, 0, 0, W, H, C_VOID, (fade * base_a).to_u32())
+    if s.mode_t < 0.16 { return }
+
+    let p = 0.5 + 0.5 * std.f32.sin(s.time * 4.0)
+    let title: str = if win { "THE HOLLOW KING FALLS" } else { "CLAIMED BY THE TIDE" }
+    let sub: str = if win { "DAWN BREAKS. THE TIDE IS BROKEN." } else { "THE NIGHT REMEMBERS EVERY NAME." }
+
+    if win {
+        ellipse_a(mut fb, 192, 32, 150, 38, C_CRIMSON, 28)
+        let tx = 192 - text_w(title, 2) / 2
+        draw_text_gradient(mut fb, title, tx + 2, 26, 2, C_VOID, C_VOID, 0, 0)
+        draw_text_gradient(mut fb, title, tx, 24, 2, C_GOLD_HI, C_GOLD, 0, 0)
+    } else {
+        ellipse_a(mut fb, 192, 32, 150, 38, C_DEEP, 34)
+        let tx = 192 - text_w(title, 2) / 2
+        draw_text_gradient(mut fb, title, tx + 2, 26, 2, C_VOID, C_VOID, 0, 0)
+        draw_text_gradient(mut fb, title, tx, 24, 2, C_ROSE, C_RED, 0, 0)
+    }
+    draw_text_center_shadow(mut fb, sub, 192, 47, 1, if win { C_GOLD_HI } else { C_BONE }, C_VOID)
+
+    rect(mut fb, 108, 59, 54, 1, C_DARKRED)
+    rect(mut fb, 222, 59, 54, 1, C_DARKRED)
+    rect(mut fb, 190, 58, 4, 3, C_CRIMSON)
+
+    // Final score.
+    draw_text_center_shadow(mut fb, "FINAL SCORE", 192, 66, 1, C_BONE, C_VOID)
+    draw_num_center_a(mut fb, s.score, 193, 78, 3, C_VOID, 6, 255)
+    draw_num_center_a(mut fb, s.score, 192, 77, 3, if win { C_GOLD_HI } else { C_IVORY }, 6, 255)
+    if s.new_best {
+        let sp = (p * 2.0).round().to_i32()
+        rect(mut fb, 129 - sp, 86, 3, 3, C_GOLD_HI)
+        rect(mut fb, 252 + sp, 86, 3, 3, C_GOLD_HI)
+        px(mut fb, 126 - sp, 82, C_IVORY)
+        px(mut fb, 257 + sp, 82, C_IVORY)
+    }
+
+    // Best line.
+    let label: str = if s.new_best { "NEW BEST " } else { "BEST " }
+    let group_w = label.len().to_i32() * 6 + 35
+    let gx = 192 - group_w / 2
+    let lc: u32 = if s.new_best { mix_color(C_GOLD, C_GOLD_HI, p) } else { C_BONE }
+    draw_text_shadow(mut fb, label, gx, 104, 1, lc, C_VOID)
+    draw_num_left(mut fb, s.best_score, gx + label.len().to_i32() * 6, 104, 1, if s.new_best { C_GOLD_HI } else { C_IVORY }, 6)
+
+    // Stats panel.
+    rect_a(mut fb, 80, 118, 224, 58, C_VOID, 140)
+    rect_a(mut fb, 80, 118, 224, 1, C_DARKRED, 180)
+    rect_a(mut fb, 80, 175, 224, 1, C_DARKRED, 180)
+    rect(mut fb, 80, 118, 3, 1, C_GOLD)
+    rect(mut fb, 301, 118, 3, 1, C_GOLD)
+    rect(mut fb, 80, 175, 3, 1, C_GOLD)
+    rect(mut fb, 301, 175, 3, 1, C_GOLD)
+
+    let y1 = 124
+    draw_text(mut fb, "TIDE REACHED", 92, y1, 1, C_BONE)
+    draw_num_right(mut fb, s.tide, 270, y1, 1, C_IVORY, 2)
+    draw_text(mut fb, "/ 8", 276, y1, 1, 0xB89AA8)
+    line_a(mut fb, 90, y1 + 9, 294, y1 + 9, C_DEEP, 120)
+
+    let y2 = 136
+    draw_text(mut fb, "ENEMIES SLAIN", 92, y2, 1, C_BONE)
+    draw_num_right(mut fb, s.kills, 292, y2, 1, C_IVORY, 1)
+    line_a(mut fb, 90, y2 + 9, 294, y2 + 9, C_DEEP, 120)
+
+    let y3 = 148
+    draw_text(mut fb, "BEST COMBO", 92, y3, 1, C_BONE)
+    draw_num_right(mut fb, s.max_combo, 292, y3, 1, C_IVORY, 1)
+    draw_text(mut fb, "HITS", 232, y3, 1, 0xB89AA8)
+    line_a(mut fb, 90, y3 + 9, 294, y3 + 9, C_DEEP, 120)
+
+    let y4 = 160
+    draw_text(mut fb, "TIME SURVIVED", 92, y4, 1, C_BONE)
+    draw_clock_right(mut fb, s.run_time.to_u32(), 292, y4, C_IVORY)
+
+    // Prompt and footer.
+    if s.mode_t > 0.6 {
+        let prompt: str = if win { "PRESS ENTER OR SPACE TO HUNT AGAIN" } else { "PRESS ENTER OR SPACE TO RISE AGAIN" }
+        let pc: u32 = if win { mix_color(C_GOLD, C_IVORY, p) } else { mix_color(C_ROSE, C_GOLD_HI, p) }
+        draw_text_center_shadow(mut fb, prompt, 192, 186, 1, pc, C_VOID)
+    }
+    let foot: str = if win { "THE HOLLOW KING IS NO MORE." } else { "THE TIDE ALWAYS HUNGERS." }
+    draw_text_center_shadow(mut fb, foot, 192, 203, 1, 0x9B7FA4, C_VOID)
+    rect(mut fb, 74, 206, 14, 1, C_DARKRED)
+    rect(mut fb, 296, 206, 14, 1, C_DARKRED)
+}
+
+// ---------------------------------------------------------------- main draw
+
+pub fn draw_game(s: State, mut fb: [u8]) {
+    let is_title = s.mode == MODE_TITLE
+    draw_background(mut fb, s, is_title)
+    if is_title {
+        draw_title(mut fb, s)
+        return
+    }
+
+    // Screen shake moves the actors, not the HUD.
+    let ox = (std.f32.sin(s.frame.to_f32() * 2.3) * s.shake).round().to_i32()
+    let oy = (std.f32.cos(s.frame.to_f32() * 3.1) * s.shake * 0.75).round().to_i32()
+
+    draw_world(mut fb, s, ox, oy)
+    draw_hud(mut fb, s)
+
+    if s.mode == MODE_BOON {
+        draw_boon_overlay(mut fb, s)
+    } else if s.mode == MODE_PAUSE {
+        draw_pause_overlay(mut fb, s)
+    } else if s.mode == MODE_OVER || s.mode == MODE_WIN {
+        draw_result_overlay(mut fb, s)
+    } else {
+        draw_banner(mut fb, s)
+        draw_screen_fx(mut fb, s)
+    }
+}
+

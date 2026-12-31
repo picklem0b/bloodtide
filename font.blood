@@ -1,0 +1,269 @@
+// 5x7 bitmap font. Letters are stored as seven 5-bit rows in a u64:
+// the top row sits in bits 0..4, and bit 4 is the leftmost pixel.
+
+namespace bloodtide
+
+priv fn glyph(ch: u8) -> u64 {
+    match ch {
+        'A' => 0x4631FC62E
+        'B' => 0x7A31F463E
+        'C' => 0x3A308422E
+        'D' => 0x7A318C63E
+        'E' => 0x7E10F421F
+        'F' => 0x4210F421F
+        'G' => 0x3A31BC22E
+        'H' => 0x4631FC631
+        'I' => 0x7C842109F
+        'J' => 0x324210847
+        'K' => 0x4654C5251
+        'L' => 0x7E1084210
+        'M' => 0x4631AD771
+        'N' => 0x46319D731
+        'O' => 0x3A318C62E
+        'P' => 0x4210F463E
+        'Q' => 0x36558C62E
+        'R' => 0x4654F463E
+        'S' => 0x78217420F
+        'T' => 0x10842109F
+        'U' => 0x3A318C631
+        'V' => 0x11518C631
+        'W' => 0x4775AC631
+        'X' => 0x462A22A31
+        'Y' => 0x108422A31
+        'Z' => 0x7E082083F
+        '0' => 0x3A39ACE2E
+        '1' => 0x388421184
+        '2' => 0x7D041062E
+        '3' => 0x78217043E
+        '4' => 0x085F928C2
+        '5' => 0x3A210FA1F
+        '6' => 0x3A31F420E
+        '7' => 0x21082083F
+        '8' => 0x3A317462E
+        '9' => 0x38217C62E
+        '.' => 0x318000000
+        ',' => 0x218C00000
+        ':' => 0x018C03180
+        '!' => 0x100421084
+        '?' => 0x10041062E
+        '-' => 0x0000F8000
+        '+' => 0x0084F9080
+        '/' => 0x410820841
+        '\'' => 0x000002084
+        '%' => 0x4D6820B59
+        '<' => 0x088882082
+        '>' => 0x208208888
+        '=' => 0x001F07C00
+        '[' => 0x1C8421087
+        ']' => 0x70842109C
+        'a' => 0x4631FC62E
+        'b' => 0x7A31F463E
+        'c' => 0x3A308422E
+        'd' => 0x7A318C63E
+        'e' => 0x7E10F421F
+        'f' => 0x4210F421F
+        'g' => 0x3A31BC22E
+        'h' => 0x4631FC631
+        'i' => 0x7C842109F
+        'j' => 0x324210847
+        'k' => 0x4654C5251
+        'l' => 0x7E1084210
+        'm' => 0x4631AD771
+        'n' => 0x46319D731
+        'o' => 0x3A318C62E
+        'p' => 0x4210F463E
+        'q' => 0x36558C62E
+        'r' => 0x4654F463E
+        's' => 0x78217420F
+        't' => 0x10842109F
+        'u' => 0x3A318C631
+        'v' => 0x11518C631
+        'w' => 0x4775AC631
+        'x' => 0x462A22A31
+        'y' => 0x108422A31
+        'z' => 0x7E082083F
+        _ => 0
+    }
+}
+
+pub fn text_w(s: str, scale: i32) -> i32 {
+    if s.len() == 0 { return 0 }
+    s.len().to_i32() * 6 * scale - scale
+}
+
+pub fn draw_char_a(mut fb: [u8], ch: u8, x: i32, y: i32, scale: i32, c: u32, a: u32) {
+    let g = glyph(ch)
+    if g == 0 { return }
+    let r = 0u64
+    while r < 7 {
+        let bits = ((g >> (r * 5)) & 31).to_u32()
+        let col = 0u32
+        while col < 5 {
+            if ((bits >> (4 - col)) & 1) != 0 {
+                let px0 = x + col.to_i32() * scale
+                let py0 = y + r.to_i32() * scale
+                if a >= 255 {
+                    rect(mut fb, px0, py0, scale, scale, c)
+                } else {
+                    rect_a(mut fb, px0, py0, scale, scale, c, a)
+                }
+            }
+            col += 1
+        }
+        r += 1
+    }
+}
+
+pub fn draw_text_a(mut fb: [u8], s: str, x: i32, y: i32, scale: i32, c: u32, a: u32) {
+    let i = 0u64
+    let cx = x
+    while i < s.len() {
+        let ch = s.byte(i)
+        if a >= 255 {
+            draw_char_a(mut fb, ch, cx, y, scale, c, 255)
+        } else {
+            draw_char_a(mut fb, ch, cx, y, scale, c, a)
+        }
+        cx += 6 * scale
+        i += 1
+    }
+}
+
+pub fn draw_text(mut fb: [u8], s: str, x: i32, y: i32, scale: i32, c: u32) {
+    draw_text_a(mut fb, s, x, y, scale, c, 255)
+}
+
+pub fn draw_text_center(mut fb: [u8], s: str, cx: i32, y: i32, scale: i32, c: u32) {
+    let x = cx - text_w(s, scale) / 2
+    draw_text(mut fb, s, x, y, scale, c)
+}
+
+pub fn draw_text_center_a(mut fb: [u8], s: str, cx: i32, y: i32, scale: i32, c: u32, a: u32) {
+    let x = cx - text_w(s, scale) / 2
+    draw_text_a(mut fb, s, x, y, scale, c, a)
+}
+
+pub fn draw_text_shadow(mut fb: [u8], s: str, x: i32, y: i32, scale: i32, c: u32, shadow: u32) {
+    draw_text(mut fb, s, x + scale, y + scale, scale, shadow)
+    draw_text(mut fb, s, x, y, scale, c)
+}
+
+pub fn draw_text_center_shadow(mut fb: [u8], s: str, cx: i32, y: i32, scale: i32, c: u32, shadow: u32) {
+    let x = cx - text_w(s, scale) / 2
+    draw_text_shadow(mut fb, s, x, y, scale, c, shadow)
+}
+
+// Scale the letters by 3 or 4 and shade each font row from c_top to c_bottom.
+// Used for the logo and big headings.
+pub fn draw_text_gradient(mut fb: [u8], s: str, x: i32, y: i32, scale: i32, c_top: u32, c_bottom: u32, dx: i32, dy: i32) {
+    let cx = x
+    let i = 0u64
+    while i < s.len() {
+        let ch = s.byte(i)
+        let g = glyph(ch)
+        if g != 0 {
+            let r = 0u64
+            while r < 7 {
+                let rowc = mix_color(c_top, c_bottom, r.to_f32() / 6.0)
+                let bits = ((g >> (r * 5)) & 31).to_u32()
+                let col = 0u32
+                while col < 5 {
+                    if ((bits >> (4 - col)) & 1) != 0 {
+                        rect(mut fb, dx + cx + col.to_i32() * scale, dy + y + r.to_i32() * scale, scale, scale, rowc)
+                    }
+                    col += 1
+                }
+                r += 1
+            }
+        }
+        cx += 6 * scale
+        i += 1
+    }
+}
+
+pub fn draw_text_gradient_center(mut fb: [u8], s: str, cx: i32, y: i32, scale: i32, c_top: u32, c_bottom: u32, dx: i32, dy: i32) {
+    let x = cx - text_w(s, scale) / 2
+    draw_text_gradient(mut fb, s, x, y, scale, c_top, c_bottom, dx, dy)
+}
+
+// Draw a non-negative integer, right aligned so its last digit ends at right_x.
+// `min_digits` pads with leading zeroes.
+pub fn draw_num_right(mut fb: [u8], value: u32, right_x: i32, y: i32, scale: i32, c: u32, min_digits: u64) {
+    let digits = [0u8; 10]
+    let n = value
+    let count = 0u64
+    loop {
+        digits[count] = '0' + (n % 10).to_u8()
+        count += 1
+        n /= 10
+        if n == 0 { break }
+    }
+    while count < min_digits && count < 10 {
+        digits[count] = '0'
+        count += 1
+    }
+    let x = right_x - count.to_i32() * 6 * scale + scale
+    let k = 0u64
+    while k < count {
+        let ch = digits[count - 1 - k]
+        draw_char_a(mut fb, ch, x + k.to_i32() * 6 * scale, y, scale, c, 255)
+        k += 1
+    }
+}
+
+pub fn draw_num_a_right(mut fb: [u8], value: u32, right_x: i32, y: i32, scale: i32, c: u32, min_digits: u64, a: u32) {
+    let digits = [0u8; 10]
+    let n = value
+    let count = 0u64
+    loop {
+        digits[count] = '0' + (n % 10).to_u8()
+        count += 1
+        n /= 10
+        if n == 0 { break }
+    }
+    while count < min_digits && count < 10 {
+        digits[count] = '0'
+        count += 1
+    }
+    let x = right_x - count.to_i32() * 6 * scale + scale
+    let k = 0u64
+    while k < count {
+        let ch = digits[count - 1 - k]
+        draw_char_a(mut fb, ch, x + k.to_i32() * 6 * scale, y, scale, c, a)
+        k += 1
+    }
+}
+
+pub fn draw_num_left(mut fb: [u8], value: u32, x: i32, y: i32, scale: i32, c: u32, min_digits: u64) {
+    let digits = [0u8; 10]
+    let n = value
+    let count = 0u64
+    loop {
+        digits[count] = '0' + (n % 10).to_u8()
+        count += 1
+        n /= 10
+        if n == 0 { break }
+    }
+    while count < min_digits && count < 10 {
+        digits[count] = '0'
+        count += 1
+    }
+    let k = 0u64
+    while k < count {
+        let ch = digits[count - 1 - k]
+        draw_char_a(mut fb, ch, x + k.to_i32() * 6 * scale, y, scale, c, 255)
+        k += 1
+    }
+}
+
+// mm:ss from seconds.
+pub fn draw_clock(mut fb: [u8], seconds: u32, cx: i32, y: i32, scale: i32, c: u32) {
+    let mins = seconds / 60
+    let secs = seconds % 60
+    let w = 5 * 6 * scale - scale
+    let x = cx - w / 2
+    draw_num_left(mut fb, mins, x, y, scale, c, 1)
+    // colon
+    draw_text(mut fb, ":", x + 6 * scale, y, scale, c)
+    draw_num_left(mut fb, secs, x + 18 * scale, y, scale, c, 2)
+}
